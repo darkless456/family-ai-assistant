@@ -15,7 +15,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
-    "@family-ai/plugin-sdk": "*"
+    "@family-ai/plugin-sdk": "workspace:*"
   },
   "devDependencies": {
     "typescript": "~6.0.3"

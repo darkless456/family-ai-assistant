@@ -5,13 +5,13 @@
   "private": true,
   "scripts": {
     "start": "expo start",
-    "android": "expo start --android",
-    "ios": "expo start --ios",
+    "android": "expo run:android",
+    "ios": "expo run:ios",
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
-    "@family-ai/host-core": "*",
-    "@family-ai/plugin-sdk": "*",
+    "@family-ai/host-core": "workspace:*",
+    "@family-ai/plugin-sdk": "workspace:*",
     "expo": "~58.1.5",
     "expo-status-bar": "~58.0.6",
     "react": "19.3.0",
