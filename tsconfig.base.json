@@ -1,0 +1,22 @@
+{
+  "compilerOptions": {
+    "strict": true,
+    "target": "ESNext",
+    "lib": ["DOM", "ESNext"],
+    "module": "preserve",
+    "moduleResolution": "bundler",
+    "moduleDetection": "force",
+    "customConditions": ["react-native"],
+    "jsx": "react-jsx",
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "resolveJsonModule": true,
+    "allowJs": true,
+    "noEmit": true,
+    "paths": {
+      "@family-ai/plugin-sdk": ["./packages/plugin-sdk/src/index.ts"],
+      "@family-ai/core-services": ["./packages/core-services/src/index.ts"],
+      "@family-ai/host-core": ["./packages/host-core/src/index.ts"]
+    }
+  }
+}

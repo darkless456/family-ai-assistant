@@ -1,0 +1,24 @@
+{
+  "name": "@family-ai/host-core",
+  "version": "0.1.0",
+  "private": true,
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    },
+    "./package.json": "./package.json"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@family-ai/core-services": "*",
+    "@family-ai/plugin-sdk": "*"
+  },
+  "devDependencies": {
+    "typescript": "~6.0.3"
+  }
+}

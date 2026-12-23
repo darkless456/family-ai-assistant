@@ -1,0 +1,15 @@
+{
+  "expo": {
+    "name": "家庭AI管家",
+    "slug": "family-ai-assistant",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "ios": {
+      "supportsTablet": true
+    },
+    "android": {
+      "package": "com.familyaiguide.assistant"
+    }
+  }
+}
