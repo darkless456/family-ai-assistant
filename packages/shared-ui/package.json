@@ -1,5 +1,5 @@
 {
-  "name": "@family-ai/core-services",
+  "name": "@family-ai/shared-ui",
   "version": "0.1.0",
   "private": true,
   "main": "./src/index.ts",
@@ -15,9 +15,13 @@
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
-    "@family-ai/plugin-sdk": "workspace:*"
+    "@family-ai/design-tokens": "workspace:*"
+  },
+  "peerDependencies": {
+    "react": "^19.0.0"
   },
   "devDependencies": {
+    "@types/react": "~19.3.0",
     "typescript": "~6.0.3"
   }
 }

@@ -1,14 +1,38 @@
 import { StatusBar } from 'expo-status-bar';
 import { StyleSheet, Text, View } from 'react-native';
 
-import { HOST_SDK_VERSION, PluginRegistry } from '@family-ai/host-core';
+import { ThemeProvider, useTheme } from '@family-ai/shared-ui';
+
+import { HOST_SDK_VERSION, PluginRegistry } from './src/core';
 
 // Minimal host shell placeholder: the contract/core layer is wired and
 // type-checked here; the full host UI (dashboard, plugin manager) and
 // Expo Router assembly land in the next stage.
 const registry = new PluginRegistry({ hostSdkVersion: HOST_SDK_VERSION });
 
-export default function App() {
+function HostPlaceholder() {
+  const theme = useTheme();
+  const styles = StyleSheet.create({
+    container: {
+      flex: 1,
+      backgroundColor: theme.color.background,
+      alignItems: 'center',
+      justifyContent: 'center',
+      padding: theme.spacing.lg,
+    },
+    title: {
+      color: theme.color.text.primary,
+      fontSize: theme.fontSize.lg,
+      fontWeight: '600',
+      marginBottom: theme.spacing.sm,
+    },
+    subtitle: {
+      color: theme.color.text.secondary,
+      fontSize: theme.fontSize.sm,
+      textAlign: 'center',
+    },
+  });
+
   return (
     <View style={styles.container}>
       <Text style={styles.title}>家庭AI管家</Text>
@@ -20,22 +44,10 @@ export default function App() {
   );
 }
 
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#fff',
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: 24,
-  },
-  title: {
-    fontSize: 22,
-    fontWeight: '600',
-    marginBottom: 8,
-  },
-  subtitle: {
-    fontSize: 14,
-    color: '#555',
-    textAlign: 'center',
-  },
-});
+export default function App() {
+  return (
+    <ThemeProvider>
+      <HostPlaceholder />
+    </ThemeProvider>
+  );
+}

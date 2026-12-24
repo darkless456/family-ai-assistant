@@ -2,7 +2,7 @@ import {
   CoreServices,
   CreateCoreServicesOptions,
   createCoreServices,
-} from '@family-ai/core-services';
+} from '../services';
 import { EventBus } from './event-bus';
 import { IntentRouter } from './intent-router';
 import { PermissionGateway } from './permissions';

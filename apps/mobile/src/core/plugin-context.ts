@@ -4,7 +4,7 @@ import type {
   NamespacedStorage,
   NotifyContract,
 } from '@family-ai/plugin-sdk';
-import type { NotifyService } from '@family-ai/core-services';
+import type { NotifyService } from '../services';
 
 import { NamespacedEvents } from './event-bus';
 import type { IntentRouter } from './intent-router';

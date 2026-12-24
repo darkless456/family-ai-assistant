@@ -1,5 +1,5 @@
 {
-  "name": "@family-ai/host-core",
+  "name": "@family-ai/design-tokens",
   "version": "0.1.0",
   "private": true,
   "main": "./src/index.ts",
@@ -13,10 +13,6 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json"
-  },
-  "dependencies": {
-    "@family-ai/core-services": "workspace:*",
-    "@family-ai/plugin-sdk": "workspace:*"
   },
   "devDependencies": {
     "typescript": "~6.0.3"

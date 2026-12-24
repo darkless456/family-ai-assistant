@@ -1,5 +1,5 @@
 import type { Permission, PluginManifest } from '@family-ai/plugin-sdk';
-import type { PluginState } from '@family-ai/core-services';
+import type { PluginState } from '../services';
 
 /** Permissions that default to denied until the user grants them. */
 export const SENSITIVE_PERMISSIONS: readonly Permission[] = [

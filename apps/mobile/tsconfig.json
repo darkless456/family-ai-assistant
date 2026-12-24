@@ -1,5 +1,5 @@
 {
   "extends": "../../tsconfig.base.json",
-  "include": ["App.tsx", "index.ts"],
+  "include": ["App.tsx", "index.ts", "src"],
   "exclude": ["node_modules", "metro.config.js", "babel.config.js"]
 }

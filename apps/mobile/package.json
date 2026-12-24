@@ -10,8 +10,9 @@
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
-    "@family-ai/host-core": "workspace:*",
+    "@family-ai/design-tokens": "workspace:*",
     "@family-ai/plugin-sdk": "workspace:*",
+    "@family-ai/shared-ui": "workspace:*",
     "expo": "~58.1.5",
     "expo-status-bar": "~58.0.6",
     "react": "19.3.0",

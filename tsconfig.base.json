@@ -15,8 +15,8 @@
     "noEmit": true,
     "paths": {
       "@family-ai/plugin-sdk": ["./packages/plugin-sdk/src/index.ts"],
-      "@family-ai/core-services": ["./packages/core-services/src/index.ts"],
-      "@family-ai/host-core": ["./packages/host-core/src/index.ts"]
+      "@family-ai/design-tokens": ["./packages/design-tokens/src/index.ts"],
+      "@family-ai/shared-ui": ["./packages/shared-ui/src/index.ts"]
     }
   }
 }
