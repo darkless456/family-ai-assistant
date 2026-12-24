@@ -24,6 +24,7 @@
     "test": "vitest run --config $(pwd)/../../vitest.config.mts --root ../../ apps/mobile/src"
   },
   "dependencies": {
+    "@family-ai/ai-chat": "workspace:*",
     "@family-ai/design-tokens": "workspace:*",
     "@family-ai/plugin-sdk": "workspace:*",
     "@family-ai/shared-ui": "workspace:*",

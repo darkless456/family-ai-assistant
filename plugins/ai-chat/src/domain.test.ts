@@ -1,0 +1,206 @@
+import { describe, expect, it } from 'vitest';
+
+import {
+  buildHistory,
+  formatSessionListTime,
+  makeTitle,
+  mergeSettings,
+  normalizeErrorMessage,
+  normalizeSelectionForPicker,
+  resolveSelectionFallback,
+  shortModelName,
+  upsertSession,
+} from './domain';
+import type { ChatStoredMessage, SelectionState } from './types';
+
+let seq = 0;
+function msg(
+  partial: Partial<ChatStoredMessage>,
+): ChatStoredMessage {
+  seq += 1;
+  return {
+    id: `m-${seq}`,
+    sessionId: 's-1',
+    role: 'user',
+    text: `text-${seq}`,
+    status: 'done',
+    createdAt: seq,
+    ...partial,
+  };
+}
+
+describe('makeTitle', () => {
+  it('takes the first non-empty line, trimmed to 24 chars', () => {
+    expect(makeTitle('\n\n  今天天气怎么样？很长很长很长很长很长很长很长  ')).toBe(
+      '今天天气怎么样？很长很长很长很长很长很长很长',
+    );
+    expect(makeTitle('  你好  ')).toBe('你好');
+  });
+
+  it('falls back to the default title for blank text', () => {
+    expect(makeTitle('  \n ')).toBe('新对话');
+  });
+});
+
+describe('mergeSettings', () => {
+  it('defaults thinking to medium and installs the default prompt', () => {
+    const merged = mergeSettings(null);
+    expect(merged.thinkingLevel).toBe('medium');
+    expect(merged.systemPrompt).toContain('家庭AI管家');
+    expect(merged.profileId).toBeUndefined();
+  });
+
+  it('keeps an explicitly cleared system prompt empty', () => {
+    expect(mergeSettings({ systemPrompt: '' }).systemPrompt).toBe('');
+  });
+
+  it('rejects invalid thinking levels and blank ids', () => {
+    const merged = mergeSettings({
+      thinkingLevel: 'xhigh' as never,
+      profileId: '  ',
+      modelId: '',
+    });
+    expect(merged.thinkingLevel).toBe('medium');
+    expect(merged.profileId).toBeUndefined();
+    expect(merged.modelId).toBeUndefined();
+  });
+});
+
+describe('buildHistory', () => {
+  it('includes system prompt, users and done assistants only', () => {
+    const history = buildHistory(
+      [
+        msg({ role: 'user', text: '你好' }),
+        msg({
+          role: 'assistant',
+          text: '您好',
+          status: 'done',
+          reasoning: 'secret thinking',
+        }),
+        msg({ role: 'assistant', text: '出错', status: 'error' }),
+        msg({ role: 'assistant', text: '停了', status: 'aborted' }),
+        msg({ role: 'assistant', text: '生成中', status: 'streaming' }),
+        msg({ role: 'user', text: '在吗' }),
+      ],
+      '系统提示',
+    );
+    expect(history).toEqual([
+      { role: 'system', content: '系统提示' },
+      { role: 'user', content: '你好' },
+      { role: 'assistant', content: '您好' },
+      { role: 'user', content: '在吗' },
+    ]);
+  });
+
+  it('omits a blank system prompt', () => {
+    expect(buildHistory([msg({ text: 'hi' })], '  ')).toEqual([
+      { role: 'user', content: 'hi' },
+    ]);
+  });
+
+  it('keeps the tail within the message window', () => {
+    const messages = Array.from({ length: 25 }, (_, i) =>
+      msg({ text: `u${i}` }),
+    );
+    const history = buildHistory(messages);
+    expect(history).toHaveLength(20);
+    expect(history[0]).toEqual({ role: 'user', content: 'u5' });
+    expect(history[19]).toEqual({ role: 'user', content: 'u24' });
+  });
+
+  it('keeps the tail within the char window but never drops the last one', () => {
+    const big = 'x'.repeat(30_000);
+    const history = buildHistory([
+      msg({ text: 'old' }),
+      msg({ text: big }),
+    ]);
+    expect(history).toEqual([{ role: 'user', content: big }]);
+  });
+});
+
+describe('selection fallback', () => {
+  const profiles = [{ id: 'p1' }, { id: 'p2' }];
+
+  it('keeps a valid profile and model', () => {
+    const selection: SelectionState = {
+      profileId: 'p2',
+      modelId: 'm-a',
+      thinkingLevel: 'high',
+    };
+    expect(resolveSelectionFallback(selection, profiles)).toEqual(selection);
+  });
+
+  it('deleted profile falls back to first and clears the model', () => {
+    const selection: SelectionState = {
+      profileId: 'gone',
+      modelId: 'm-a',
+      thinkingLevel: 'low',
+    };
+    expect(resolveSelectionFallback(selection, profiles)).toEqual({
+      profileId: 'p1',
+      modelId: '',
+      thinkingLevel: 'low',
+    });
+    expect(normalizeSelectionForPicker(selection, profiles)).toEqual(
+      resolveSelectionFallback(selection, profiles),
+    );
+  });
+
+  it('unset profile keeps a stored modelId', () => {
+    const selection: SelectionState = {
+      profileId: '',
+      modelId: 'manual-model',
+      thinkingLevel: 'off',
+    };
+    expect(resolveSelectionFallback(selection, profiles)).toEqual({
+      profileId: 'p1',
+      modelId: 'manual-model',
+      thinkingLevel: 'off',
+    });
+  });
+});
+
+describe('misc helpers', () => {
+  it('shortModelName strips the provider prefix', () => {
+    expect(shortModelName('openai/gpt-5')).toBe('gpt-5');
+    expect(shortModelName('gpt-5')).toBe('gpt-5');
+    expect(shortModelName('')).toBe('未选择模型');
+  });
+
+  it('upsertSession keeps updatedAt descending order', () => {
+    const sorted = upsertSession(
+      upsertSession([], {
+        id: 'a',
+        title: 'A',
+        profileId: 'p',
+        modelId: 'm',
+        thinkingLevel: 'low',
+        createdAt: 1,
+        updatedAt: 10,
+      }),
+      {
+        id: 'b',
+        title: 'B',
+        profileId: 'p',
+        modelId: 'm',
+        thinkingLevel: 'low',
+        createdAt: 2,
+        updatedAt: 20,
+      },
+    );
+    expect(sorted.map((s) => s.id)).toEqual(['b', 'a']);
+  });
+
+  it('normalizeErrorMessage truncates and falls back', () => {
+    expect(normalizeErrorMessage(new Error('boom'))).toBe('boom');
+    expect(normalizeErrorMessage(undefined)).toBe('生成失败，请重试');
+    expect(normalizeErrorMessage('x'.repeat(400))).toHaveLength(301);
+  });
+
+  it('formatSessionListTime renders today/yesterday/date', () => {
+    const now = new Date(2026, 11, 24, 15, 30).getTime();
+    expect(formatSessionListTime(new Date(2026, 11, 24, 9, 5).getTime(), now)).toBe('09:05');
+    expect(formatSessionListTime(new Date(2026, 11, 23, 9, 5).getTime(), now)).toBe('昨天');
+    expect(formatSessionListTime(new Date(2026, 11, 1, 9, 5).getTime(), now)).toBe('12月1日');
+  });
+});

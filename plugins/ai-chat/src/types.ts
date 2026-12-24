@@ -1,0 +1,67 @@
+import type {
+  PluginContext,
+  ThinkingLevel,
+} from '@family-ai/plugin-sdk';
+
+/** Plugin settings persisted under `v1:settings` (see design §9). */
+export interface AiChatSettings {
+  profileId?: string;
+  modelId?: string;
+  thinkingLevel: ThinkingLevel;
+  systemPrompt?: string;
+}
+
+/** Session index entry persisted under `v1:sessions:index` (no message body). */
+export interface ChatSession {
+  id: string;
+  title: string;
+  /** Frozen at session creation from settings/fallback (design §5.2). */
+  profileId: string;
+  modelId: string;
+  thinkingLevel: ThinkingLevel;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export type MessageStatus = 'streaming' | 'done' | 'error' | 'aborted';
+
+/** Stored message; P0 keeps text only, attachments arrive in P1 (design §11). */
+export interface ChatStoredMessage {
+  id: string;
+  sessionId: string;
+  role: 'user' | 'assistant';
+  text: string;
+  /** Assistant messages only; never sent back as history (design §8). */
+  reasoning?: string;
+  status: MessageStatus;
+  /** Assistant snapshot of the model actually requested. */
+  modelId?: string;
+  /** Assistant snapshot of the thinking level actually requested. */
+  thinkingLevel?: ThinkingLevel;
+  finishReason?: string;
+  /** Error summary for `status: 'error'`; never holds secrets. */
+  error?: string;
+  createdAt: number;
+}
+
+/** profile + model + thinking selection, shared by draft and session state. */
+export interface SelectionState {
+  profileId: string;
+  modelId: string;
+  thinkingLevel: ThinkingLevel;
+}
+
+/** Slot props (design §4). The host route assembler passes `ctx`; the other
+ * assemblers land with the host shell and follow the same shape. */
+export interface RouteSlotProps {
+  ctx?: PluginContext;
+}
+
+export interface HomeCardSlotProps {
+  ctx?: PluginContext;
+  onPress?: () => void;
+}
+
+export interface SettingsSlotProps {
+  ctx?: PluginContext;
+}

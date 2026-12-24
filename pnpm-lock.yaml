@@ -209,6 +209,9 @@ importers:
 
   apps/mobile:
     dependencies:
+      '@family-ai/ai-chat':
+        specifier: workspace:*
+        version: link:../../plugins/ai-chat
       '@family-ai/design-tokens':
         specifier: workspace:*
         version: link:../../packages/design-tokens
@@ -289,6 +292,31 @@ importers:
       react:
         specifier: ^19.0.0
         version: 19.3.0
+    devDependencies:
+      '@types/react':
+        specifier: ~19.3.0
+        version: 19.3.4
+      typescript:
+        specifier: ~6.0.3
+        version: 6.0.3
+
+  plugins/ai-chat:
+    dependencies:
+      '@family-ai/design-tokens':
+        specifier: workspace:*
+        version: link:../../packages/design-tokens
+      '@family-ai/plugin-sdk':
+        specifier: workspace:*
+        version: link:../../packages/plugin-sdk
+      '@family-ai/shared-ui':
+        specifier: workspace:*
+        version: link:../../packages/shared-ui
+      react:
+        specifier: ^19.0.0
+        version: 19.3.0
+      react-native:
+        specifier: ^0.88.0
+        version: 0.88.2(@babel/core@7.29.21(supports-color@8.1.1))(@types/react@19.3.4)(react@19.3.0)(supports-color@8.1.1)
     devDependencies:
       '@types/react':
         specifier: ~19.3.0

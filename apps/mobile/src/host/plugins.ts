@@ -1,3 +1,4 @@
+import { aiChatPlugin } from '@family-ai/ai-chat';
 import type { FamilyPlugin } from '@family-ai/plugin-sdk';
 
 /**
@@ -5,7 +6,4 @@ import type { FamilyPlugin } from '@family-ai/plugin-sdk';
  * The host only ever touches these `FamilyPlugin` objects, never plugin
  * internals (conventions §2).
  */
-export const builtinPlugins: FamilyPlugin[] = [
-  // The `ai-chat` plugin registers here once it lands in plugins/ai-chat
-  // (see docs/2026-12-24-ai-chat-plugin-design.md).
-];
+export const builtinPlugins: FamilyPlugin[] = [aiChatPlugin];

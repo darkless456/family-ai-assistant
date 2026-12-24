@@ -1,0 +1,110 @@
+import type { NamespacedStorage } from '@family-ai/plugin-sdk';
+
+import { mergeSettings, upsertSession } from './domain';
+import type {
+  AiChatSettings,
+  ChatSession,
+  ChatStoredMessage,
+} from './types';
+
+const SETTINGS_KEY = 'v1:settings';
+const SESSION_INDEX_KEY = 'v1:sessions:index';
+const SESSION_KEY_PREFIX = 'v1:sessions:';
+const MESSAGES_KEY_SUFFIX = ':messages';
+
+function messagesKey(sessionId: string): string {
+  return `${SESSION_KEY_PREFIX}${sessionId}${MESSAGES_KEY_SUFFIX}`;
+}
+
+/**
+ * `ctx.storage` wrapper (design §9). The host backing store throws on
+ * corrupt JSON, so reads degrade to empty/defaults instead of crashing.
+ */
+export class AiChatStorage {
+  constructor(private readonly storage: NamespacedStorage) {}
+
+  private async safeGet<T>(key: string): Promise<T | null> {
+    try {
+      return await this.storage.get<T>(key);
+    } catch {
+      // Corrupt entry: drop it so later reads stay clean.
+      await this.storage.remove(key).catch(() => undefined);
+      return null;
+    }
+  }
+
+  async loadSettings(): Promise<AiChatSettings> {
+    const raw = await this.safeGet<Partial<AiChatSettings>>(SETTINGS_KEY);
+    return mergeSettings(raw);
+  }
+
+  async saveSettings(settings: AiChatSettings): Promise<void> {
+    await this.storage.set(SETTINGS_KEY, settings);
+  }
+
+  async loadSessionIndex(): Promise<ChatSession[]> {
+    const raw = await this.safeGet<ChatSession[]>(SESSION_INDEX_KEY);
+    if (!Array.isArray(raw)) {
+      return [];
+    }
+    return [...raw].sort(
+      (a, b) => b.updatedAt - a.updatedAt || b.createdAt - a.createdAt,
+    );
+  }
+
+  async saveSessionIndex(sessions: readonly ChatSession[]): Promise<void> {
+    await this.storage.set(SESSION_INDEX_KEY, sessions);
+  }
+
+  async upsertSession(session: ChatSession): Promise<ChatSession[]> {
+    const next = upsertSession(await this.loadSessionIndex(), session);
+    await this.saveSessionIndex(next);
+    return next;
+  }
+
+  async loadMessages(sessionId: string): Promise<ChatStoredMessage[]> {
+    const raw = await this.safeGet<ChatStoredMessage[]>(
+      messagesKey(sessionId),
+    );
+    return Array.isArray(raw) ? raw : [];
+  }
+
+  async saveMessages(
+    sessionId: string,
+    messages: readonly ChatStoredMessage[],
+  ): Promise<void> {
+    await this.storage.set(messagesKey(sessionId), messages);
+  }
+
+  async deleteSession(sessionId: string): Promise<ChatSession[]> {
+    const remaining = (await this.loadSessionIndex()).filter(
+      (session) => session.id !== sessionId,
+    );
+    await this.saveSessionIndex(remaining);
+    await this.storage.remove(messagesKey(sessionId));
+    return remaining;
+  }
+
+  /** Removes the index and every `v1:sessions:*:messages` entry. */
+  async clearSessions(): Promise<void> {
+    const keys = await this.storage.keys().catch(() => [] as string[]);
+    const indexed = new Set(
+      (await this.loadSessionIndex()).map((session) => session.id),
+    );
+    const toRemove = new Set<string>([SESSION_INDEX_KEY]);
+    for (const key of keys) {
+      if (
+        key.startsWith(SESSION_KEY_PREFIX) &&
+        key.endsWith(MESSAGES_KEY_SUFFIX)
+      ) {
+        toRemove.add(key);
+      }
+    }
+    for (const sessionId of indexed) {
+      toRemove.add(messagesKey(sessionId));
+    }
+    for (const key of toRemove) {
+      await this.storage.remove(key).catch(() => undefined);
+    }
+  }
+}
