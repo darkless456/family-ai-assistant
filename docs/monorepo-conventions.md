@@ -56,6 +56,8 @@ docs/                          # 架构设计与本约定
 - 深色模式、儿童模式等变体在语义层扩展映射，不新增一套基础色板。
 - 插件最多声明一个受限的 accent 色（仍须从语义层取值），不得覆盖全局背景、字体与间距体系，保证首页看板视觉一致。
 
+设计取值来源（2026-12-24 起）：充分参考 [NovaPersonalAgent](https://github.com/deepnovacore/NovaPersonalAgent)（NearSide）的设计系统，仅取 token 数据、不引入其代码依赖——移动端色板 / 六个 accent 家族（`NovaTint`）/ `NovaText` 字阶 / 按层圆角（control 8、panel 12、bubble 18、sheet 24）与 settled/resting/lifted 表面层级取自其 `clients/flutter/lib/ui/theme.dart`，4px 间距刻度、控件高度、统一 focus ring 与动效时长/缓动取自桌面端 `design-tokens.css` 与 `react/theme.css`。适配：桌面紧凑字阶（13px 基准）与三档 hover/press accent 不搬入移动包，触控最小 44pt 优先；accent 家族由宿主经 `createTheme({ scheme, tint })` 选定并经 `ThemeProvider` 下发，插件不自选（见第 4 节）。现有字段名（`color.background`、`spacing.lg`、`fontSize.lg` 等）保留，仅 `fontSize.sm` 由 14 改为 13（Nova caption），其余为新增语义项。
+
 ## 4. 主题运行时
 
 - 宿主在应用根部提供唯一的 `ThemeProvider`（基于 `design-tokens` 生成原生主题对象），主题偏好（深/浅色、成员模式）由宿主存入 MMKV 并下发。
