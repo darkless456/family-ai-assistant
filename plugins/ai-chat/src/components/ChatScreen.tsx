@@ -4,7 +4,9 @@ import {
   KeyboardAvoidingView,
   Modal,
   Platform,
+  Pressable,
   StyleSheet,
+  Text,
   View,
 } from 'react-native';
 
@@ -13,7 +15,6 @@ import {
   AppIcon,
   Banner,
   Button,
-  Chip,
   EmptyState,
   IconButton,
   IconWell,
@@ -35,7 +36,6 @@ import { MessageBubble } from './MessageBubble';
 import { ModelPickerSheet } from './ModelPickerSheet';
 import { SessionDrawer } from './SessionDrawer';
 import { SettingsBody } from './SettingsScreen';
-import { ThinkingPicker } from './ThinkingPicker';
 
 /** Chat page (`route` slot, design §4): header + inverted list + composer. */
 export function ChatScreen(props: RouteSlotProps) {
@@ -67,10 +67,40 @@ export function ChatScreen(props: RouteSlotProps) {
       marginHorizontal: theme.spacing.md,
       marginTop: theme.spacing.sm,
     },
-    thinkingRow: {
+    header: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: theme.spacing.sm,
       paddingHorizontal: theme.spacing.md,
-      paddingTop: theme.spacing.sm,
+      paddingVertical: theme.spacing.sm,
       backgroundColor: theme.color.surface.sheet,
+      borderBottomWidth: 1,
+      borderBottomColor: theme.color.border.subtle,
+    },
+    headerTitleButton: {
+      flex: 1,
+      minWidth: 0,
+      justifyContent: 'center',
+      minHeight: theme.control.minTouchTarget,
+    },
+    headerTitle: {
+      ...theme.typography.heading,
+    },
+    headerTitlePressed: {
+      opacity: 0.6,
+    },
+    headerSubtitleRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: theme.spacing.xs,
+      marginTop: theme.spacing.xs,
+    },
+    headerSubtitle: {
+      ...theme.typography.caption,
+      // De-emphasized vs the session title: model/thinking is meta, and
+      // long model names must not read as the header's main text.
+      color: theme.color.text.tertiary,
+      flexShrink: 1,
     },
     // Android uses adjustResize (window shrinks); iOS needs padding.
     keyboardArea: { flex: 1 },
@@ -112,24 +142,43 @@ export function ChatScreen(props: RouteSlotProps) {
   return (
     <Screen
       header={
-        <AppBar
-          title={title}
-          leading={
+        <View style={styles.header}>
+          {props.onBack ? (
             <IconButton
-              accessibilityLabel="会话列表"
-              onPress={() => setDrawerOpen(true)}
-              icon={<AppIcon name="menu" />}
+              accessibilityLabel="返回管家首页"
+              onPress={props.onBack}
+              icon={<AppIcon name="chevron-left" />}
             />
-          }
-          trailing={
-            <Chip
-              label={`${shortModelName(chat.selection.modelId)} · ${THINKING_LABELS[chat.selection.thinkingLevel]}`}
-              selected
-              accessibilityLabel="选择模型与思考深度"
-              onPress={() => setPickerOpen(true)}
-            />
-          }
-        />
+          ) : null}
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`选择模型与思考深度，当前 ${shortModelName(chat.selection.modelId)}，${THINKING_LABELS[chat.selection.thinkingLevel]}`}
+            onPress={() => setPickerOpen(true)}
+            style={({ pressed }) => [
+              styles.headerTitleButton,
+              pressed && styles.headerTitlePressed,
+            ]}
+          >
+            <Text style={styles.headerTitle} numberOfLines={1}>
+              {title}
+            </Text>
+            <View style={styles.headerSubtitleRow}>
+              <Text style={styles.headerSubtitle} numberOfLines={1}>
+                {`${shortModelName(chat.selection.modelId)} · ${THINKING_LABELS[chat.selection.thinkingLevel]}`}
+              </Text>
+              <AppIcon
+                name="chevron-down"
+                size={16}
+                color={theme.color.text.tertiary}
+              />
+            </View>
+          </Pressable>
+          <IconButton
+            accessibilityLabel="会话列表"
+            onPress={() => setDrawerOpen(true)}
+            icon={<AppIcon name="menu" />}
+          />
+        </View>
       }
     >
       {chat.permissionDenied ? (
@@ -192,18 +241,11 @@ export function ChatScreen(props: RouteSlotProps) {
             message={
               chat.profilesLoaded && chat.profiles.length === 0
                 ? NO_PROFILE_GUIDANCE
-                : '在下方输入问题开始对话；点顶部的模型芯片可以切换模型与思考深度。'
+                : '在下方输入问题开始对话；点击顶部标题下方的模型名可以切换模型与思考深度。'
             }
           />
         }
       />
-
-      <View style={styles.thinkingRow}>
-        <ThinkingPicker
-          value={chat.selection.thinkingLevel}
-          onChange={(level) => chat.updateSelection({ thinkingLevel: level })}
-        />
-      </View>
 
       <Composer
         text={composerText}

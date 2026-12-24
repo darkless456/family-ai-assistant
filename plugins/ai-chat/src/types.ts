@@ -55,6 +55,8 @@ export interface SelectionState {
  * assemblers land with the host shell and follow the same shape. */
 export interface RouteSlotProps {
   ctx?: PluginContext;
+  /** Host back navigation; a route page owns its header (see App.tsx assembler). */
+  onBack?: () => void;
 }
 
 export interface HomeCardSlotProps {

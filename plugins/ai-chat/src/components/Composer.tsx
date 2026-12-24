@@ -46,6 +46,10 @@ export function Composer({
         },
         input: {
           flex: 1,
+          // Override TextField's 72pt multiline minHeight so a one-line
+          // composer aligns with the 44pt attach/send buttons; it still
+          // grows with content up to maxHeight.
+          minHeight: theme.control.minTouchTarget,
           maxHeight: 120,
           borderRadius: theme.radius.panel,
         },

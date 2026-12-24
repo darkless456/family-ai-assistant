@@ -56,6 +56,15 @@ function PluginRouteHost({
     },
   });
 
+  // A route is a full page and owns its single header (e.g. chat: back +
+  // session drawer + model selector); the host only supplies navigation
+  // via onBack. Rendering a host AppBar here too stacked two title bars,
+  // and wrapping it in Screen would double-apply the safe-area insets
+  // (the route renders its own Screen).
+  if (Route) {
+    return <Route ctx={ctx} onBack={onBack} />;
+  }
+
   return (
     <Screen
       header={
@@ -71,11 +80,7 @@ function PluginRouteHost({
         />
       }
     >
-      {Route ? (
-        <Route ctx={ctx} />
-      ) : (
-        <Text style={styles.empty}>该插件没有页面。</Text>
-      )}
+      <Text style={styles.empty}>该插件没有页面。</Text>
     </Screen>
   );
 }
@@ -304,14 +309,24 @@ function HostShell() {
           />
         ) : null}
       </ScrollView>
-      <StatusBar style="auto" />
     </Screen>
   );
+}
+
+/**
+ * Always-mounted status bar (the home branch used to own it, so it
+ * unmounted on plugin pages). Icon color follows the scheme explicitly:
+ * "auto" rendered white icons on the light header in edge-to-edge mode.
+ */
+function ThemedStatusBar() {
+  const theme = useTheme();
+  return <StatusBar style={theme.scheme === 'dark' ? 'light' : 'dark'} />;
 }
 
 export default function App() {
   return (
     <ThemeProvider>
+      <ThemedStatusBar />
       <HostShell />
     </ThemeProvider>
   );
