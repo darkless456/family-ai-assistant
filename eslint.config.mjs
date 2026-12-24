@@ -110,7 +110,9 @@ const dependencyDirectionRule = {
           report(node, `import the package entrypoint only, got "${specifier}"`);
         }
       } else if (zone.kind === 'ui') {
-        const allowed = ['react', 'react-native', ROOT_PACKAGES.tokens];
+        // lucide-react-native: icon set, wrapped by shared-ui Icon.tsx so
+        // plugins/host never import it (or react-native-svg) directly.
+        const allowed = ['react', 'react-native', 'lucide-react-native', ROOT_PACKAGES.tokens];
         if (!allowed.includes(pkg)) {
           report(node, `shared-ui may only depend on design-tokens (+ react/react-native), got "${specifier}"`);
         } else if (pkg === ROOT_PACKAGES.tokens && hasSubpath(specifier)) {

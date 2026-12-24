@@ -2,12 +2,9 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
-  Modal,
-  Pressable,
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from 'react-native';
 
@@ -16,7 +13,14 @@ import type {
   ModelInfo,
   ThinkingLevel,
 } from '@family-ai/plugin-sdk';
-import { useTheme } from '@family-ai/shared-ui';
+import {
+  Button,
+  Chip,
+  ListRow,
+  Sheet,
+  TextField,
+  useTheme,
+} from '@family-ai/shared-ui';
 
 import {
   NO_PROFILE_GUIDANCE,
@@ -118,39 +122,6 @@ export function ModelPickerSheet({
   const showStaleModel = draft.modelId !== '' && !loading && !currentModelKnown;
 
   const styles = StyleSheet.create({
-    container: {
-      flex: 1,
-      justifyContent: 'flex-end',
-    },
-    backdrop: {
-      position: 'absolute',
-      top: 0,
-      left: 0,
-      right: 0,
-      bottom: 0,
-      backgroundColor: theme.color.text.primary,
-      opacity: 0.35,
-    },
-    sheet: {
-      maxHeight: '88%',
-      backgroundColor: theme.color.surface.sheet,
-      borderTopLeftRadius: theme.radius.sheet,
-      borderTopRightRadius: theme.radius.sheet,
-      padding: theme.spacing.lg,
-    },
-    headerRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      marginBottom: theme.spacing.md,
-    },
-    title: {
-      ...theme.typography.title,
-    },
-    closeText: {
-      ...theme.typography.body,
-      color: theme.color.accent.ink,
-    },
     sectionLabel: {
       ...theme.typography.group,
       marginTop: theme.spacing.md,
@@ -159,50 +130,12 @@ export function ModelPickerSheet({
     chipsRow: {
       gap: theme.spacing.sm,
     },
-    chip: {
-      minHeight: theme.control.minTouchTarget,
-      justifyContent: 'center',
-      paddingHorizontal: theme.spacing.md,
-      borderRadius: theme.radius.pill,
-      borderWidth: 1,
-      borderColor: theme.color.border.subtle,
-      backgroundColor: theme.color.surface.secondary,
-    },
-    chipSelected: {
-      borderColor: theme.color.accent.primary,
-      backgroundColor: theme.color.accent.wash,
-    },
-    chipText: {
-      ...theme.typography.group,
-      color: theme.color.text.secondary,
-    },
-    chipTextSelected: {
-      color: theme.color.accent.ink,
-    },
-    input: {
-      borderWidth: 1,
-      borderColor: theme.color.border.subtle,
-      borderRadius: theme.radius.panel,
-      backgroundColor: theme.color.surface.primary,
-      paddingHorizontal: theme.spacing.md,
-      paddingVertical: theme.spacing.sm,
-      color: theme.color.text.primary,
+    searchInput: {
       marginBottom: theme.spacing.sm,
-    },
-    modelRow: {
-      minHeight: theme.control.minTouchTarget,
-      justifyContent: 'center',
-      paddingHorizontal: theme.spacing.md,
-      borderRadius: theme.radius.panel,
-    },
-    modelRowSelected: {
-      backgroundColor: theme.color.accent.wash,
-    },
-    modelText: {
-      ...theme.typography.body,
     },
     modelMeta: {
       ...theme.typography.caption,
+      marginTop: theme.spacing.sm,
     },
     emptyText: {
       ...theme.typography.caption,
@@ -213,10 +146,6 @@ export function ModelPickerSheet({
       color: theme.color.danger.primary,
       paddingVertical: theme.spacing.sm,
     },
-    retryText: {
-      ...theme.typography.group,
-      color: theme.color.accent.ink,
-    },
     manualRow: {
       flexDirection: 'row',
       gap: theme.spacing.sm,
@@ -225,24 +154,6 @@ export function ModelPickerSheet({
     },
     manualInput: {
       flex: 1,
-      borderWidth: 1,
-      borderColor: theme.color.border.subtle,
-      borderRadius: theme.radius.panel,
-      backgroundColor: theme.color.surface.primary,
-      paddingHorizontal: theme.spacing.md,
-      paddingVertical: theme.spacing.sm,
-      color: theme.color.text.primary,
-    },
-    smallButton: {
-      minHeight: theme.control.minTouchTarget,
-      justifyContent: 'center',
-      paddingHorizontal: theme.spacing.md,
-      borderRadius: theme.radius.panel,
-      backgroundColor: theme.color.surface.inset,
-    },
-    smallButtonText: {
-      ...theme.typography.group,
-      color: theme.color.text.primary,
     },
     thinkingDesc: {
       ...theme.typography.caption,
@@ -254,16 +165,7 @@ export function ModelPickerSheet({
       marginTop: theme.spacing.sm,
     },
     confirmButton: {
-      minHeight: theme.control.minTouchTarget,
-      borderRadius: theme.radius.panel,
-      backgroundColor: theme.color.accent.primary,
-      alignItems: 'center',
-      justifyContent: 'center',
       marginTop: theme.spacing.lg,
-    },
-    confirmText: {
-      ...theme.typography.body,
-      color: theme.color.accent.onAccent,
     },
   });
 
@@ -285,32 +187,16 @@ export function ModelPickerSheet({
   };
 
   return (
-    <Modal
+    <Sheet
       visible={visible}
-      transparent
-      animationType="slide"
-      onRequestClose={onClose}
+      title="选择模型"
+      closeLabel="取消"
+      onClose={onClose}
     >
-      <View style={styles.container}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="关闭模型选择"
-          onPress={onClose}
-          style={styles.backdrop}
-        />
-        <View style={styles.sheet}>
-          <View style={styles.headerRow}>
-            <Text style={styles.title}>选择模型</Text>
-            <Pressable
-              accessibilityRole="button"
-              onPress={onClose}
-              hitSlop={theme.spacing.sm}
-            >
-              <Text style={styles.closeText}>取消</Text>
-            </Pressable>
-          </View>
-
-          <ScrollView>
+          <ScrollView
+            keyboardShouldPersistTaps="handled"
+            keyboardDismissMode="interactive"
+          >
             {profiles.length === 0 ? (
               <Text style={styles.emptyText}>{NO_PROFILE_GUIDANCE}</Text>
             ) : (
@@ -321,40 +207,23 @@ export function ModelPickerSheet({
                   showsHorizontalScrollIndicator={false}
                   contentContainerStyle={styles.chipsRow}
                 >
-                  {profiles.map((profile) => {
-                    const selected = profile.id === draft.profileId;
-                    return (
-                      <Pressable
-                        key={profile.id}
-                        accessibilityRole="button"
-                        accessibilityState={{ selected }}
-                        onPress={() => pickProfile(profile.id)}
-                        style={[styles.chip, selected && styles.chipSelected]}
-                      >
-                        <Text
-                          style={[
-                            styles.chipText,
-                            selected && styles.chipTextSelected,
-                          ]}
-                        >
-                          {profile.name}
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
+                  {profiles.map((profile) => (
+                    <Chip
+                      key={profile.id}
+                      label={profile.name}
+                      selected={profile.id === draft.profileId}
+                      onPress={() => pickProfile(profile.id)}
+                    />
+                  ))}
                 </ScrollView>
 
                 <Text style={styles.sectionLabel}>模型</Text>
-                <TextInput
+                <TextField
                   value={search}
                   onChangeText={setSearch}
                   placeholder="搜索模型"
-                  placeholderTextColor={theme.color.text.tertiary}
                   autoCorrect={false}
-                  style={[
-                    styles.input,
-                    { fontSize: theme.typography.body.fontSize },
-                  ]}
+                  style={styles.searchInput}
                 />
                 {loading ? (
                   <ActivityIndicator color={theme.color.accent.primary} />
@@ -363,32 +232,23 @@ export function ModelPickerSheet({
                     <Text style={styles.errorText}>
                       模型列表加载失败：{loadError}
                     </Text>
-                    <Pressable
-                      accessibilityRole="button"
+                    <Button
+                      title="重试"
+                      variant="ghost"
                       onPress={() => setReloadTick((tick) => tick + 1)}
-                      hitSlop={theme.spacing.sm}
-                    >
-                      <Text style={styles.retryText}>重试</Text>
-                    </Pressable>
+                    />
                   </>
                 ) : (
                   <>
                     {showStaleModel ? (
-                      <Pressable
-                        accessibilityRole="button"
-                        accessibilityState={{ selected: true }}
-                        onPress={() =>
-                          setDraft((prev) => ({ ...prev }))
-                        }
-                        style={[styles.modelRow, styles.modelRowSelected]}
-                      >
-                        <Text style={styles.modelText}>
-                          {shortModelName(draft.modelId)}
-                        </Text>
-                        <Text style={styles.modelMeta}>
-                          当前模型（已不在列表）：{draft.modelId}
-                        </Text>
-                      </Pressable>
+                      <ListRow
+                        title={shortModelName(draft.modelId)}
+                        subtitle={`当前模型（已不在列表）：${draft.modelId}`}
+                        selected
+                        hideChevron
+                        style={{ marginBottom: theme.spacing.xs }}
+                        onPress={() => setDraft((prev) => ({ ...prev }))}
+                      />
                     ) : null}
                     {filteredModels.length === 0 ? (
                       <Text style={styles.emptyText}>
@@ -399,54 +259,38 @@ export function ModelPickerSheet({
                         data={filteredModels}
                         keyExtractor={(model) => model.id}
                         style={{ maxHeight: 240 }}
-                        renderItem={({ item }) => {
-                          const selected = item.id === draft.modelId;
-                          return (
-                            <Pressable
-                              accessibilityRole="button"
-                              accessibilityState={{ selected }}
-                              onPress={() =>
-                                setDraft((prev) => ({
-                                  ...prev,
-                                  modelId: item.id,
-                                }))
-                              }
-                              style={[
-                                styles.modelRow,
-                                selected && styles.modelRowSelected,
-                              ]}
-                            >
-                              <Text style={styles.modelText} numberOfLines={1}>
-                                {item.id}
-                              </Text>
-                              {item.ownedBy ? (
-                                <Text style={styles.modelMeta}>
-                                  {item.ownedBy}
-                                </Text>
-                              ) : null}
-                            </Pressable>
-                          );
-                        }}
+                        renderItem={({ item }) => (
+                          <ListRow
+                            title={item.id}
+                            subtitle={item.ownedBy || undefined}
+                            selected={item.id === draft.modelId}
+                            hideChevron
+                            style={{ marginBottom: theme.spacing.xs }}
+                            onPress={() =>
+                              setDraft((prev) => ({
+                                ...prev,
+                                modelId: item.id,
+                              }))
+                            }
+                          />
+                        )}
                       />
                     )}
                   </>
                 )}
 
                 <View style={styles.manualRow}>
-                  <TextInput
+                  <TextField
                     value={manual}
                     onChangeText={setManual}
                     placeholder="手动输入模型名"
-                    placeholderTextColor={theme.color.text.tertiary}
                     autoCorrect={false}
                     autoCapitalize="none"
-                    style={[
-                      styles.manualInput,
-                      { fontSize: theme.typography.body.fontSize },
-                    ]}
+                    style={styles.manualInput}
                   />
-                  <Pressable
-                    accessibilityRole="button"
+                  <Button
+                    title="使用"
+                    variant="secondary"
                     onPress={() => {
                       const value = manual.trim();
                       if (value) {
@@ -454,10 +298,7 @@ export function ModelPickerSheet({
                         setPickerNotice(null);
                       }
                     }}
-                    style={styles.smallButton}
-                  >
-                    <Text style={styles.smallButtonText}>使用</Text>
-                  </Pressable>
+                  />
                 </View>
                 {draft.modelId ? (
                   <Text style={styles.modelMeta}>
@@ -483,15 +324,11 @@ export function ModelPickerSheet({
           {pickerNotice ? (
             <Text style={styles.noticeText}>{pickerNotice}</Text>
           ) : null}
-          <Pressable
-            accessibilityRole="button"
+          <Button
+            title="确认"
             onPress={confirm}
             style={styles.confirmButton}
-          >
-            <Text style={styles.confirmText}>确认</Text>
-          </Pressable>
-        </View>
-      </View>
-    </Modal>
+          />
+    </Sheet>
   );
 }

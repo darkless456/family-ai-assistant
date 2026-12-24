@@ -8,7 +8,12 @@ import {
   View,
 } from 'react-native';
 
-import { useTheme } from '@family-ai/shared-ui';
+import {
+  AppIcon,
+  IconWell,
+  ListRow,
+  useTheme,
+} from '@family-ai/shared-ui';
 
 import { formatSessionListTime, shortModelName } from '../domain';
 import type { ChatSession } from '../types';
@@ -42,7 +47,6 @@ export function SessionDrawer({
     backdrop: {
       flex: 1,
       flexDirection: 'row',
-      backgroundColor: theme.color.text.tertiary,
     },
     panel: {
       width: '85%',
@@ -52,51 +56,20 @@ export function SessionDrawer({
     },
     panelScrim: {
       flex: 1,
+      backgroundColor: theme.color.text.primary,
+      opacity: 0.35,
     },
     title: {
       ...theme.typography.heading,
       marginBottom: theme.spacing.md,
-    },
-    actionRow: {
-      paddingVertical: theme.spacing.sm,
-    },
-    newText: {
-      ...theme.typography.body,
-      color: theme.color.accent.ink,
-    },
-    settingsText: {
-      ...theme.typography.body,
-      color: theme.color.text.primary,
     },
     divider: {
       height: 1,
       backgroundColor: theme.color.border.subtle,
       marginVertical: theme.spacing.sm,
     },
-    sessionRow: {
-      paddingVertical: theme.spacing.sm,
-      paddingHorizontal: theme.spacing.sm,
-      borderRadius: theme.radius.panel,
-    },
-    sessionRowActive: {
-      backgroundColor: theme.color.accent.wash,
-    },
-    sessionMainRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: theme.spacing.sm,
-    },
-    sessionTitle: {
-      ...theme.typography.body,
-      flex: 1,
-    },
-    sessionMeta: {
-      ...theme.typography.caption,
-      marginTop: theme.spacing.xs,
-    },
-    deleteText: {
-      ...theme.typography.group,
-      color: theme.color.danger.primary,
+    sessionList: {
+      gap: theme.spacing.xs,
     },
     emptyText: {
       ...theme.typography.caption,
@@ -125,28 +98,39 @@ export function SessionDrawer({
       <View style={styles.backdrop}>
         <View style={styles.panel}>
           <Text style={styles.title}>会话</Text>
-          <Pressable
-            accessibilityRole="button"
+          <ListRow
+            title="新建会话"
+            hideChevron
+            leading={
+              <IconWell backgroundColor={theme.color.accent.wash} size={32}>
+                <AppIcon
+                  name="plus"
+                  size={18}
+                  color={theme.color.accent.ink}
+                />
+              </IconWell>
+            }
             onPress={() => {
               onNew();
               onClose();
             }}
-            style={styles.actionRow}
-          >
-            <Text style={styles.newText}>＋ 新建会话</Text>
-          </Pressable>
-          <Pressable
-            accessibilityRole="button"
+          />
+          <ListRow
+            title="设置"
+            hideChevron
+            leading={
+              <IconWell backgroundColor={theme.color.surface.inset} size={32}>
+                <AppIcon name="settings" size={18} />
+              </IconWell>
+            }
             onPress={() => {
               onClose();
               onOpenSettings();
             }}
-            style={styles.actionRow}
-          >
-            <Text style={styles.settingsText}>设置</Text>
-          </Pressable>
+            style={{ marginTop: theme.spacing.xs }}
+          />
           <View style={styles.divider} />
-          <ScrollView>
+          <ScrollView contentContainerStyle={styles.sessionList}>
             {sessions.length === 0 ? (
               <Text style={styles.emptyText}>还没有会话，发送第一条消息开始。</Text>
             ) : (
@@ -154,39 +138,34 @@ export function SessionDrawer({
                 const active = session.id === activeSessionId;
                 const busy = sending && active;
                 return (
-                  <Pressable
+                  <ListRow
                     key={session.id}
-                    accessibilityRole="button"
-                    accessibilityState={{ selected: active, disabled: busy }}
+                    title={session.title}
+                    subtitle={`${formatSessionListTime(session.updatedAt)} · ${shortModelName(session.modelId)}`}
+                    accessibilityLabel={`打开会话 ${session.title}`}
+                    selected={active}
                     disabled={busy}
-                    onPress={() => {
-                      onSelect(session.id);
-                      onClose();
-                    }}
-                    style={[
-                      styles.sessionRow,
-                      active && styles.sessionRowActive,
-                    ]}
-                  >
-                    <View style={styles.sessionMainRow}>
-                      <Text style={styles.sessionTitle} numberOfLines={1}>
-                        {session.title}
-                      </Text>
+                    hideChevron
+                    trailing={
                       <Pressable
                         accessibilityRole="button"
                         accessibilityLabel={`删除会话 ${session.title}`}
                         disabled={busy}
-                        onPress={() => confirmDelete(session)}
                         hitSlop={theme.spacing.sm}
+                        onPress={() => confirmDelete(session)}
                       >
-                        <Text style={styles.deleteText}>删除</Text>
+                        <AppIcon
+                          name="trash-2"
+                          size={18}
+                          color={theme.color.danger.primary}
+                        />
                       </Pressable>
-                    </View>
-                    <Text style={styles.sessionMeta}>
-                      {formatSessionListTime(session.updatedAt)} ·{' '}
-                      {shortModelName(session.modelId)}
-                    </Text>
-                  </Pressable>
+                    }
+                    onPress={() => {
+                      onSelect(session.id);
+                      onClose();
+                    }}
+                  />
                 );
               })
             )}

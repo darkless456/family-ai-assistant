@@ -1,0 +1,73 @@
+import { useMemo } from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+
+import { useTheme } from './theme';
+
+export type BannerTone = 'info' | 'danger' | 'success';
+
+export interface BannerProps {
+  message: string;
+  tone?: BannerTone;
+  /** When set, the whole banner is tappable (e.g. tap to dismiss). */
+  onPress?: () => void;
+  accessibilityLabel?: string;
+}
+
+/** Inline notice banner; margin is owned by the caller. */
+export function Banner({
+  message,
+  tone = 'info',
+  onPress,
+  accessibilityLabel,
+}: BannerProps) {
+  const theme = useTheme();
+  const styles = useMemo(
+    () =>
+      StyleSheet.create({
+        base: {
+          padding: theme.spacing.md,
+          borderRadius: theme.radius.panel,
+        },
+        info: { backgroundColor: theme.color.surface.inset },
+        danger: { backgroundColor: theme.color.danger.wash },
+        success: { backgroundColor: theme.color.ok.wash },
+        text: { ...theme.typography.caption },
+        textInfo: { color: theme.color.text.secondary },
+        textDanger: { color: theme.color.danger.primary },
+        textSuccess: { color: theme.color.ok.primary },
+      }),
+    [theme],
+  );
+
+  const toneStyle =
+    tone === 'danger' ? styles.danger : tone === 'success' ? styles.success : styles.info;
+  const toneTextStyle =
+    tone === 'danger'
+      ? styles.textDanger
+      : tone === 'success'
+        ? styles.textSuccess
+        : styles.textInfo;
+
+  if (!onPress) {
+    return (
+      <View style={[styles.base, toneStyle]}>
+        <Text style={[styles.text, toneTextStyle]}>{message}</Text>
+      </View>
+    );
+  }
+
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel ?? message}
+      onPress={onPress}
+      android_ripple={{
+        color: theme.color.surface.pressed,
+        borderless: false,
+      }}
+      style={[styles.base, toneStyle]}
+    >
+      <Text style={[styles.text, toneTextStyle]}>{message}</Text>
+    </Pressable>
+  );
+}

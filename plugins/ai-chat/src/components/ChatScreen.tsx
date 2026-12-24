@@ -1,14 +1,26 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   FlatList,
+  KeyboardAvoidingView,
   Modal,
-  Pressable,
+  Platform,
   StyleSheet,
-  Text,
   View,
 } from 'react-native';
 
-import { useTheme } from '@family-ai/shared-ui';
+import {
+  AppBar,
+  AppIcon,
+  Banner,
+  Button,
+  Chip,
+  EmptyState,
+  IconButton,
+  IconWell,
+  LoadingState,
+  Screen,
+  useTheme,
+} from '@family-ai/shared-ui';
 
 import {
   NO_PROFILE_GUIDANCE,
@@ -51,120 +63,32 @@ export function ChatScreen(props: RouteSlotProps) {
   );
 
   const styles = StyleSheet.create({
-    container: {
-      flex: 1,
-      backgroundColor: theme.color.background,
-    },
-    header: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: theme.spacing.sm,
-      paddingHorizontal: theme.spacing.md,
-      paddingVertical: theme.spacing.sm,
-      backgroundColor: theme.color.surface.sheet,
-      borderBottomWidth: 1,
-      borderBottomColor: theme.color.border.subtle,
-    },
-    headerButton: {
-      minWidth: theme.control.minTouchTarget,
-      minHeight: theme.control.minTouchTarget,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    headerIcon: {
-      ...theme.typography.heading,
-      color: theme.color.text.primary,
-    },
-    headerTitle: {
-      ...theme.typography.heading,
-      flex: 1,
-    },
-    modelChip: {
-      minHeight: theme.control.minTouchTarget,
-      justifyContent: 'center',
-      paddingHorizontal: theme.spacing.md,
-      borderRadius: theme.radius.pill,
-      backgroundColor: theme.color.accent.wash,
-    },
-    modelChipText: {
-      ...theme.typography.group,
-      color: theme.color.accent.ink,
-    },
-    center: {
-      flex: 1,
-      alignItems: 'center',
-      justifyContent: 'center',
-      padding: theme.spacing.lg,
-    },
-    emptyTitle: {
-      ...theme.typography.heading,
-      textAlign: 'center',
-    },
-    emptyText: {
-      ...theme.typography.body,
-      color: theme.color.text.secondary,
-      textAlign: 'center',
-      marginTop: theme.spacing.sm,
-    },
-    noticeBanner: {
+    bannerWrap: {
       marginHorizontal: theme.spacing.md,
       marginTop: theme.spacing.sm,
-      padding: theme.spacing.md,
-      borderRadius: theme.radius.panel,
-      backgroundColor: theme.color.danger.wash,
-    },
-    noticeText: {
-      ...theme.typography.caption,
-      color: theme.color.danger.primary,
-    },
-    hintBanner: {
-      marginHorizontal: theme.spacing.md,
-      marginTop: theme.spacing.sm,
-      padding: theme.spacing.md,
-      borderRadius: theme.radius.panel,
-      backgroundColor: theme.color.surface.inset,
-    },
-    hintText: {
-      ...theme.typography.caption,
-      color: theme.color.text.secondary,
     },
     thinkingRow: {
       paddingHorizontal: theme.spacing.md,
       paddingTop: theme.spacing.sm,
       backgroundColor: theme.color.surface.sheet,
     },
-    settingsHeader: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      paddingHorizontal: theme.spacing.lg,
-      paddingVertical: theme.spacing.md,
-      backgroundColor: theme.color.surface.sheet,
-      borderBottomWidth: 1,
-      borderBottomColor: theme.color.border.subtle,
-    },
-    settingsTitle: {
-      ...theme.typography.title,
-    },
-    closeText: {
-      ...theme.typography.body,
-      color: theme.color.accent.ink,
-    },
+    // Android uses adjustResize (window shrinks); iOS needs padding.
+    keyboardArea: { flex: 1 },
   });
 
   if (!ctx) {
     return (
-      <View style={styles.center}>
-        <Text style={styles.emptyText}>插件未启用。</Text>
-      </View>
+      <Screen>
+        <EmptyState title="插件未启用" />
+      </Screen>
     );
   }
 
   if (!chat.ready) {
     return (
-      <View style={styles.center}>
-        <Text style={styles.emptyText}>正在加载…</Text>
-      </View>
+      <Screen>
+        <LoadingState />
+      </Screen>
     );
   }
 
@@ -186,62 +110,66 @@ export function ChatScreen(props: RouteSlotProps) {
   };
 
   return (
-    <View style={styles.container}>
-      <View style={styles.header}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="会话列表"
-          onPress={() => setDrawerOpen(true)}
-          style={styles.headerButton}
-        >
-          <Text style={styles.headerIcon}>☰</Text>
-        </Pressable>
-        <Text style={styles.headerTitle} numberOfLines={1}>
-          {title}
-        </Text>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="选择模型与思考深度"
-          onPress={() => setPickerOpen(true)}
-          style={styles.modelChip}
-        >
-          <Text style={styles.modelChipText} numberOfLines={1}>
-            {shortModelName(chat.selection.modelId)} ·{' '}
-            {THINKING_LABELS[chat.selection.thinkingLevel]}
-          </Text>
-        </Pressable>
-      </View>
-
+    <Screen
+      header={
+        <AppBar
+          title={title}
+          leading={
+            <IconButton
+              accessibilityLabel="会话列表"
+              onPress={() => setDrawerOpen(true)}
+              icon={<AppIcon name="menu" />}
+            />
+          }
+          trailing={
+            <Chip
+              label={`${shortModelName(chat.selection.modelId)} · ${THINKING_LABELS[chat.selection.thinkingLevel]}`}
+              selected
+              accessibilityLabel="选择模型与思考深度"
+              onPress={() => setPickerOpen(true)}
+            />
+          }
+        />
+      }
+    >
       {chat.permissionDenied ? (
-        <View style={styles.noticeBanner}>
-          <Text style={styles.noticeText}>
-            未获得 AI 使用权限，请在宿主中授权后再试。
-          </Text>
+        <View style={styles.bannerWrap}>
+          <Banner
+            tone="danger"
+            message="未获得 AI 使用权限，请在宿主中授权后再试。"
+          />
         </View>
       ) : null}
       {chat.notice ? (
-        <Pressable
-          accessibilityRole="button"
-          onPress={chat.clearNotice}
-          style={styles.noticeBanner}
-        >
-          <Text style={styles.noticeText}>{chat.notice}</Text>
-        </Pressable>
+        <View style={styles.bannerWrap}>
+          <Banner
+            tone="danger"
+            message={chat.notice}
+            onPress={chat.clearNotice}
+            accessibilityLabel="关闭通知"
+          />
+        </View>
       ) : null}
       {attachHint ? (
-        <Pressable
-          accessibilityRole="button"
-          onPress={() => setAttachHint(null)}
-          style={styles.hintBanner}
-        >
-          <Text style={styles.hintText}>{attachHint}</Text>
-        </Pressable>
+        <View style={styles.bannerWrap}>
+          <Banner
+            message={attachHint}
+            onPress={() => setAttachHint(null)}
+            accessibilityLabel="关闭提示"
+          />
+        </View>
       ) : null}
 
-      <FlatList
-        data={invertedMessages}
-        inverted
-        keyExtractor={(message) => message.id}
+      <KeyboardAvoidingView
+        style={styles.keyboardArea}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      >
+        <FlatList
+          data={invertedMessages}
+          inverted
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="interactive"
+          keyExtractor={(message) => message.id}
         renderItem={({ item }) => (
           <MessageBubble
             message={item}
@@ -250,14 +178,23 @@ export function ChatScreen(props: RouteSlotProps) {
         )}
         contentContainerStyle={{ paddingVertical: theme.spacing.sm }}
         ListEmptyComponent={
-          <View style={styles.center}>
-            <Text style={styles.emptyTitle}>你好，我是家庭AI管家</Text>
-            <Text style={styles.emptyText}>
-              {chat.profilesLoaded && chat.profiles.length === 0
+          <EmptyState
+            icon={
+              <IconWell backgroundColor={theme.color.voice.wash} size={56}>
+                <AppIcon
+                  name="message-circle"
+                  size={28}
+                  color={theme.color.voice.primary}
+                />
+              </IconWell>
+            }
+            title="你好，我是家庭AI管家"
+            message={
+              chat.profilesLoaded && chat.profiles.length === 0
                 ? NO_PROFILE_GUIDANCE
-                : '在下方输入问题开始对话；点顶部的模型芯片可以切换模型与思考深度。'}
-            </Text>
-          </View>
+                : '在下方输入问题开始对话；点顶部的模型芯片可以切换模型与思考深度。'
+            }
+          />
         }
       />
 
@@ -276,7 +213,8 @@ export function ChatScreen(props: RouteSlotProps) {
         onSend={handleSend}
         onStop={chat.stop}
         onAttach={() => setAttachHint('附件功能即将推出，敬请期待。')}
-      />
+        />
+      </KeyboardAvoidingView>
 
       <SessionDrawer
         visible={drawerOpen}
@@ -304,20 +242,23 @@ export function ChatScreen(props: RouteSlotProps) {
         animationType="slide"
         onRequestClose={() => setSettingsOpen(false)}
       >
-        <View style={styles.container}>
-          <View style={styles.settingsHeader}>
-            <Text style={styles.settingsTitle}>聊天设置</Text>
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => setSettingsOpen(false)}
-              hitSlop={theme.spacing.sm}
-            >
-              <Text style={styles.closeText}>完成</Text>
-            </Pressable>
-          </View>
+        <Screen
+          header={
+            <AppBar
+              title="聊天设置"
+              trailing={
+                <Button
+                  title="完成"
+                  variant="ghost"
+                  onPress={() => setSettingsOpen(false)}
+                />
+              }
+            />
+          }
+        >
           <SettingsBody chat={chat} />
-        </View>
+        </Screen>
       </Modal>
-    </View>
+    </Screen>
   );
 }

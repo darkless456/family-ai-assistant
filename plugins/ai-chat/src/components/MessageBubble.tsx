@@ -7,7 +7,7 @@ import {
   View,
 } from 'react-native';
 
-import { useTheme } from '@family-ai/shared-ui';
+import { AppIcon, useTheme } from '@family-ai/shared-ui';
 
 import { THINKING_LABELS, shortModelName } from '../domain';
 import type { ChatStoredMessage } from '../types';
@@ -69,6 +69,11 @@ export function MessageBubble({ message, onRetry }: MessageBubbleProps) {
       ...theme.typography.group,
       color: theme.color.text.tertiary,
     },
+    reasoningHeaderRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: theme.spacing.xs,
+    },
     reasoningText: {
       ...theme.typography.caption,
       marginTop: theme.spacing.xs,
@@ -127,9 +132,14 @@ export function MessageBubble({ message, onRetry }: MessageBubbleProps) {
               onPress={() => setReasoningExpanded((open) => !open)}
               style={styles.retryButton}
             >
-              <Text style={styles.reasoningHeader}>
-                思考过程 {reasoningExpanded ? '▾' : '▸'}
-              </Text>
+              <View style={styles.reasoningHeaderRow}>
+                <Text style={styles.reasoningHeader}>思考过程</Text>
+                <AppIcon
+                  name={reasoningExpanded ? 'chevron-down' : 'chevron-right'}
+                  size={16}
+                  color={theme.color.text.tertiary}
+                />
+              </View>
             </Pressable>
             {reasoningExpanded ? (
               <Text style={styles.reasoningText}>

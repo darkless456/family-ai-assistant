@@ -1,15 +1,14 @@
 import { useState } from 'react';
-import {
-  Alert,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
+import { Alert, ScrollView, StyleSheet, Text, View } from 'react-native';
 
-import { useTheme } from '@family-ai/shared-ui';
+import {
+  Button,
+  Chip,
+  LoadingState,
+  Section,
+  TextField,
+  useTheme,
+} from '@family-ai/shared-ui';
 
 import { NO_PROFILE_GUIDANCE, firstProfileId } from '../domain';
 import { usePluginCtx } from '../runtime';
@@ -32,37 +31,14 @@ export function SettingsBody({ chat }: { chat: UseAiChatResult }) {
       padding: theme.spacing.lg,
       gap: theme.spacing.lg,
     },
-    sectionTitle: {
-      ...theme.typography.heading,
-      marginBottom: theme.spacing.sm,
-    },
     caption: {
       ...theme.typography.caption,
+      marginTop: theme.spacing.xs,
     },
     chipsRow: {
       flexDirection: 'row',
       flexWrap: 'wrap',
       gap: theme.spacing.sm,
-    },
-    chip: {
-      minHeight: theme.control.minTouchTarget,
-      justifyContent: 'center',
-      paddingHorizontal: theme.spacing.md,
-      borderRadius: theme.radius.pill,
-      borderWidth: 1,
-      borderColor: theme.color.border.subtle,
-      backgroundColor: theme.color.surface.secondary,
-    },
-    chipSelected: {
-      borderColor: theme.color.accent.primary,
-      backgroundColor: theme.color.accent.wash,
-    },
-    chipText: {
-      ...theme.typography.group,
-      color: theme.color.text.secondary,
-    },
-    chipTextSelected: {
-      color: theme.color.accent.ink,
     },
     valueRow: {
       flexDirection: 'row',
@@ -73,46 +49,12 @@ export function SettingsBody({ chat }: { chat: UseAiChatResult }) {
       ...theme.typography.body,
       flex: 1,
     },
-    actionButton: {
-      minHeight: theme.control.minTouchTarget,
-      justifyContent: 'center',
-      paddingHorizontal: theme.spacing.md,
-      borderRadius: theme.radius.panel,
-      backgroundColor: theme.color.surface.inset,
-    },
-    actionText: {
-      ...theme.typography.group,
-      color: theme.color.text.primary,
-    },
-    input: {
-      borderWidth: 1,
-      borderColor: theme.color.border.subtle,
-      borderRadius: theme.radius.panel,
-      backgroundColor: theme.color.surface.primary,
-      paddingHorizontal: theme.spacing.md,
-      paddingVertical: theme.spacing.sm,
-      color: theme.color.text.primary,
-      minHeight: 72,
-      textAlignVertical: 'top',
-    },
-    dangerButton: {
-      minHeight: theme.control.minTouchTarget,
-      borderRadius: theme.radius.panel,
-      borderWidth: 1,
-      borderColor: theme.color.danger.primary,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    dangerText: {
-      ...theme.typography.body,
-      color: theme.color.danger.primary,
-    },
   });
 
   if (!chat.ready) {
     return (
       <View style={styles.container}>
-        <Text style={styles.caption}>正在加载…</Text>
+        <LoadingState />
       </View>
     );
   }
@@ -130,92 +72,68 @@ export function SettingsBody({ chat }: { chat: UseAiChatResult }) {
 
   return (
     <View style={styles.container}>
-      <ScrollView contentContainerStyle={styles.content}>
-        <View>
-          <Text style={styles.sectionTitle}>默认网关配置</Text>
+      <ScrollView
+        contentContainerStyle={styles.content}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="interactive"
+      >
+        <Section card title="默认网关配置">
           {chat.profiles.length === 0 ? (
             <Text style={styles.caption}>{NO_PROFILE_GUIDANCE}</Text>
           ) : (
             <View style={styles.chipsRow}>
-              {chat.profiles.map((profile) => {
-                const selected = chat.settings.profileId === profile.id;
-                return (
-                  <Pressable
-                    key={profile.id}
-                    accessibilityRole="button"
-                    accessibilityState={{ selected }}
-                    onPress={() =>
-                      chat.updateSettings({ profileId: profile.id })
-                    }
-                    style={[styles.chip, selected && styles.chipSelected]}
-                  >
-                    <Text
-                      style={[
-                        styles.chipText,
-                        selected && styles.chipTextSelected,
-                      ]}
-                    >
-                      {profile.name}
-                    </Text>
-                  </Pressable>
-                );
-              })}
+              {chat.profiles.map((profile) => (
+                <Chip
+                  key={profile.id}
+                  label={profile.name}
+                  selected={chat.settings.profileId === profile.id}
+                  onPress={() =>
+                    chat.updateSettings({ profileId: profile.id })
+                  }
+                />
+              ))}
             </View>
           )}
-        </View>
+        </Section>
 
-        <View>
-          <Text style={styles.sectionTitle}>默认模型</Text>
+        <Section card title="默认模型">
           <View style={styles.valueRow}>
             <Text style={styles.valueText} numberOfLines={1}>
               {chat.settings.modelId ?? '未设置'}
             </Text>
-            <Pressable
-              accessibilityRole="button"
+            <Button
+              title="选择模型"
+              variant="secondary"
               onPress={() => setPickerOpen(true)}
-              style={styles.actionButton}
-            >
-              <Text style={styles.actionText}>选择模型</Text>
-            </Pressable>
+            />
           </View>
           <Text style={styles.caption}>
             新会话继承以上默认配置；已有会话的模型在聊天页顶部芯片修改。
           </Text>
-        </View>
+        </Section>
 
-        <View>
-          <Text style={styles.sectionTitle}>默认思考深度</Text>
+        <Section card title="默认思考深度">
           <ThinkingPicker
             value={chat.settings.thinkingLevel}
             onChange={(level) => chat.updateSettings({ thinkingLevel: level })}
           />
-        </View>
+        </Section>
 
-        <View>
-          <Text style={styles.sectionTitle}>系统提示词</Text>
-          <TextInput
+        <Section card title="系统提示词">
+          <TextField
             value={chat.settings.systemPrompt ?? ''}
             onChangeText={(value) =>
               chat.updateSettings({ systemPrompt: value })
             }
             placeholder="留空则不发送系统提示"
-            placeholderTextColor={theme.color.text.tertiary}
             multiline
-            style={[styles.input, { fontSize: theme.typography.body.fontSize }]}
           />
           <Text style={styles.caption}>修改即时保存。</Text>
-        </View>
+        </Section>
 
-        <View>
-          <Text style={styles.sectionTitle}>聊天记录</Text>
-          <Pressable
-            accessibilityRole="button"
-            onPress={confirmClear}
-            style={styles.dangerButton}
-          >
-            <Text style={styles.dangerText}>清空全部会话</Text>
-          </Pressable>
-        </View>
+        <Section card title="聊天记录">
+          <Button title="清空全部会话" variant="danger" onPress={confirmClear} />
+        </Section>
       </ScrollView>
 
       <ModelPickerSheet
