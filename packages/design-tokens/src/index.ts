@@ -2,7 +2,7 @@
  * @family-ai/design-tokens — design spec single source of truth.
  * Layers: primitive (raw values, internal) -> semantic (the only layer
  * business code may use) -> component (defined inside shared-ui).
- * See docs/monorepo-conventions.md §3.
+ * See docs/2026-12-24-monorepo-conventions.md §3.
  *
  * Values are adapted from NovaPersonalAgent (NearSide, https://github.com/deepnovacore/NovaPersonalAgent):
  * mobile palette/type/radius levels from clients/flutter/lib/ui/theme.dart and

@@ -4,14 +4,32 @@
   "private": true,
   "scripts": {
     "typecheck": "turbo run typecheck",
+    "lint": "turbo run lint",
+    "test": "turbo run test",
     "start": "pnpm --filter @family-ai/mobile start",
+    "start:dev": "pnpm --filter @family-ai/mobile start:dev",
+    "start:test": "pnpm --filter @family-ai/mobile start:test",
+    "start:prod": "pnpm --filter @family-ai/mobile start:prod",
     "android": "pnpm --filter @family-ai/mobile android",
-    "ios": "pnpm --filter @family-ai/mobile ios"
+    "android:dev": "pnpm --filter @family-ai/mobile android:dev",
+    "android:test": "pnpm --filter @family-ai/mobile android:test",
+    "android:prod": "pnpm --filter @family-ai/mobile android:prod",
+    "ios": "pnpm --filter @family-ai/mobile ios",
+    "ios:dev": "pnpm --filter @family-ai/mobile ios:dev",
+    "ios:test": "pnpm --filter @family-ai/mobile ios:test",
+    "ios:prod": "pnpm --filter @family-ai/mobile ios:prod",
+    "export:dev": "pnpm --filter @family-ai/mobile export:dev",
+    "export:test": "pnpm --filter @family-ai/mobile export:test",
+    "export:prod": "pnpm --filter @family-ai/mobile export:prod"
   },
   "devDependencies": {
     "@types/react": "~19.3.0",
+    "eslint": "^10.17.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
     "turbo": "^2.11.17",
-    "typescript": "~6.0.3"
+    "typescript": "~6.0.3",
+    "typescript-eslint": "^8.77.0",
+    "vitest": "^5.1.2"
   },
   "packageManager": "pnpm@12.30.1+sha512.d097715d3b7b03933428fe0674dbcebd8feba73d08a05d9e0280138846b4aefecf56d8bf809fca0cd7e7362f28e16cb5fdd5fcd9effd5b44269da9895d4ac7a9"
 }

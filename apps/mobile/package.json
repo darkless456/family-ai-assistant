@@ -5,18 +5,40 @@
   "private": true,
   "scripts": {
     "start": "expo start",
+    "start:dev": "cp .env.dev .env.local && expo start --clear",
+    "start:test": "cp .env.test .env.local && expo start --clear",
+    "start:prod": "cp .env.prod .env.local && expo start --clear",
     "android": "expo run:android",
+    "android:dev": "cp .env.dev .env.local && expo run:android",
+    "android:test": "cp .env.test .env.local && expo run:android",
+    "android:prod": "cp .env.prod .env.local && expo run:android --variant release",
     "ios": "expo run:ios",
-    "typecheck": "tsc --noEmit -p tsconfig.json"
+    "ios:dev": "cp .env.dev .env.local && expo run:ios",
+    "ios:test": "cp .env.test .env.local && expo run:ios",
+    "ios:prod": "cp .env.prod .env.local && expo run:ios --configuration Release",
+    "export:dev": "cp .env.dev .env.local && expo export --platform android --clear",
+    "export:test": "cp .env.test .env.local && expo export --platform android --clear",
+    "export:prod": "cp .env.prod .env.local && expo export --platform android --clear",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "lint": "pnpm --dir ../../ exec eslint apps/mobile",
+    "test": "vitest run --config $(pwd)/../../vitest.config.mts --root ../../ apps/mobile/src"
   },
   "dependencies": {
     "@family-ai/design-tokens": "workspace:*",
     "@family-ai/plugin-sdk": "workspace:*",
     "@family-ai/shared-ui": "workspace:*",
     "expo": "~58.1.5",
+    "expo-crypto": "~58.0.9",
+    "expo-document-picker": "~58.0.5",
+    "expo-file-system": "~58.0.18",
+    "expo-image-manipulator": "~58.0.16",
+    "expo-image-picker": "~58.0.10",
+    "expo-secure-store": "~58.0.4",
+    "expo-sqlite": "~58.0.20",
     "expo-status-bar": "~58.0.6",
     "react": "19.3.0",
-    "react-native": "0.88.2"
+    "react-native": "0.88.2",
+    "react-native-mmkv": "^4.3.2"
   },
   "devDependencies": {
     "@types/react": "~19.3.0",

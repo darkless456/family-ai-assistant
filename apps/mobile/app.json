@@ -10,6 +10,10 @@
     },
     "android": {
       "package": "com.familyaiguide.assistant"
-    }
+    },
+    "plugins": [
+      "expo-sqlite",
+      "expo-secure-store"
+    ]
   }
 }

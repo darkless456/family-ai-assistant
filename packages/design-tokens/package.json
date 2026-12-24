@@ -12,7 +12,8 @@
     "./package.json": "./package.json"
   },
   "scripts": {
-    "typecheck": "tsc --noEmit -p tsconfig.json"
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "lint": "pnpm --dir ../../ exec eslint packages/design-tokens"
   },
   "devDependencies": {
     "typescript": "~6.0.3"

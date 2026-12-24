@@ -12,7 +12,9 @@
     "./package.json": "./package.json"
   },
   "scripts": {
-    "typecheck": "tsc --noEmit -p tsconfig.json"
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "lint": "pnpm --dir ../../ exec eslint packages/plugin-sdk",
+    "test": "vitest run --config $(pwd)/../../vitest.config.mts --root ../../ packages/plugin-sdk/src"
   },
   "peerDependencies": {
     "react": "^19.0.0"

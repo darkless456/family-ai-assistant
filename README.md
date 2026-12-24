@@ -4,8 +4,9 @@
 
 ## 开工前必读
 
-- [架构设计](docs/architecture-design.md) — 定位、宿主/插件架构、核心服务、数据模型与路线图
-- [Monorepo、主题与共享组件约定](docs/monorepo-conventions.md) — 依赖方向、设计 token、共享组件准入、版本与提交自检（唯一权威全文，本文仅作摘要）
+- [架构设计](docs/2026-12-23-architecture-design.md) — 定位、宿主/插件架构、核心服务、数据模型与路线图
+- [Monorepo、主题与共享组件约定](docs/2026-12-24-monorepo-conventions.md) — 依赖方向、设计 token、共享组件准入、版本与提交自检（唯一权威全文，本文仅作摘要）
+- [AI 聊天插件设计](docs/2026-12-24-ai-chat-plugin-design.md) — 首个插件 `ai-chat`：会话与流式聊天、选模型（profile 两级选择）、选思考深度五档、分期与验收清单
 
 ## 仓库结构（目标形态）
 

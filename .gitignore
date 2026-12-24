@@ -4,3 +4,9 @@ node_modules/
 dist/
 *.log
 .DS_Store
+
+# Per-environment AI credentials (apps/mobile/.env.dev|test|prod) — never commit.
+# The committed template apps/mobile/.env.example stays tracked.
+.env
+.env.*
+!.env.example
