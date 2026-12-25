@@ -111,8 +111,14 @@ const dependencyDirectionRule = {
         }
       } else if (zone.kind === 'ui') {
         // lucide-react-native: icon set, wrapped by shared-ui Icon.tsx so
-        // plugins/host never import it (or react-native-svg) directly.
-        const allowed = ['react', 'react-native', 'lucide-react-native', ROOT_PACKAGES.tokens];
+        // plugins/host never import it directly.
+        // react-native-svg: gradient PageGround in Screen.tsx only;
+        // plugins/host consume it via Screen's ground prop, never directly.
+        // react-native-safe-area-context: native insets, consumed only
+        // inside shared-ui (Screen/Sheet, re-exported as useSafeInsets for
+        // Modal overlays); the host mounts SafeAreaProvider at the app
+        // root and plugins never import it (conventions §2).
+        const allowed = ['react', 'react-native', 'lucide-react-native', 'react-native-svg', 'react-native-safe-area-context', ROOT_PACKAGES.tokens];
         if (!allowed.includes(pkg)) {
           report(node, `shared-ui may only depend on design-tokens (+ react/react-native), got "${specifier}"`);
         } else if (pkg === ROOT_PACKAGES.tokens && hasSubpath(specifier)) {

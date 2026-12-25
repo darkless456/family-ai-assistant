@@ -14,6 +14,15 @@ export interface IconButtonProps {
   accessibilityLabel: string;
   onPress?: () => void;
   disabled?: boolean;
+  /**
+   * `plain` (default): bare glyph, pressed tint only — for inline
+   * actions (composer, sheet close).
+   * `well`: soft circular tile (inset fill + hairline, no shadow) —
+   * for top-bar leading/trailing actions, where a lone glyph reads
+   * thin and unbalanced against the title block, but a hard bordered
+   * coin would look abrupt next to bare title text.
+   */
+  variant?: 'plain' | 'well';
   style?: StyleProp<ViewStyle>;
 }
 
@@ -23,6 +32,7 @@ export function IconButton({
   accessibilityLabel,
   onPress,
   disabled = false,
+  variant = 'plain',
   style,
 }: IconButtonProps) {
   const theme = useTheme();
@@ -37,6 +47,11 @@ export function IconButton({
           borderRadius: theme.radius.pill,
         },
         pressed: { backgroundColor: theme.color.surface.pressed },
+        well: {
+          backgroundColor: theme.color.surface.inset,
+          borderWidth: 1,
+          borderColor: theme.color.border.subtle,
+        },
         disabled: { opacity: 0.4 },
       }),
     [theme],
@@ -56,6 +71,7 @@ export function IconButton({
       }}
       style={({ pressed }) => [
         styles.base,
+        variant === 'well' && styles.well,
         pressed && !disabled && styles.pressed,
         disabled && styles.disabled,
         style,

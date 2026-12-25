@@ -59,6 +59,9 @@ export class AIService implements AIServiceContract {
   private readonly modelCacheTtlMs: number;
   private readonly streamFlushIntervalMs: number;
   private readonly modelCache = new Map<string, ModelCacheEntry>();
+  /** In-flight /models fetches per profile, so concurrent callers
+   * (prefetch + picker open) share one gateway request. */
+  private readonly modelInflight = new Map<string, Promise<ModelInfo[]>>();
 
   constructor(private readonly deps: AIServiceDeps) {
     this.fetchFn = deps.fetchFn ?? globalThis.fetch.bind(globalThis);
@@ -105,6 +108,22 @@ export class AIService implements AIServiceContract {
     if (cached && this.now() - cached.at < this.modelCacheTtlMs) {
       return cached.models;
     }
+    const inflight = this.modelInflight.get(profile.id);
+    if (inflight) {
+      return inflight;
+    }
+    const request = this.fetchModels(profile);
+    this.modelInflight.set(profile.id, request);
+    try {
+      return await request;
+    } finally {
+      if (this.modelInflight.get(profile.id) === request) {
+        this.modelInflight.delete(profile.id);
+      }
+    }
+  }
+
+  private async fetchModels(profile: GatewayProfile): Promise<ModelInfo[]> {
     const apiKey = await this.requireApiKey(profile);
     const spec = this.adapter.buildModelsRequest(profile, apiKey);
     const response = await this.fetchFn(spec.url, spec.init);

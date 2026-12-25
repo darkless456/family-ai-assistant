@@ -32,7 +32,7 @@ docs/                          # 架构设计与本约定
 | 使用方 | 允许依赖 | 禁止依赖 |
 |---|---|---|
 | `plugins/*` | `plugin-sdk`、`shared-ui`、`design-tokens` | `apps/mobile`（含其 `core`/`services` 实现）、其他插件包 |
-| `packages/shared-ui` | `design-tokens`、React Native 基础库 | 任何插件包、`apps/mobile`、接口请求、业务 store |
+| `packages/shared-ui` | `design-tokens`、React Native 基础库，以及仅在包内封装使用的 `lucide-react-native`（`Icon`）、`react-native-svg`（`Screen` 的渐变 `PageGround`）、`react-native-safe-area-context`（`Screen`/`Sheet` 读原生安全区，另经 `useSafeInsets` 供 Modal 抽屉等覆盖层使用，宿主在根部挂 `SafeAreaProvider`，插件不直接引用该包） | 任何插件包、`apps/mobile`、接口请求、业务 store |
 | `packages/plugin-sdk` | 仅类型与纯契约定义（可引 `design-tokens` 的类型） | 具体实现、原生模块、组件实现 |
 | `packages/design-tokens` | 无（纯 TS/JSON 数据） | 一切其他包 |
 | `apps/mobile` | 上述全部包 + 本地 `core`/`services` 实现 | 插件内部实现文件（只能经注册表引用插件导出的 `FamilyPlugin` 对象） |

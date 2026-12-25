@@ -13,6 +13,7 @@ import {
   IconWell,
   ListRow,
   LoadingState,
+  PageGround,
   Screen,
   Section,
   Sheet,
@@ -42,6 +43,31 @@ export function Gallery({ onBack }: { onBack: () => void }) {
       alignItems: 'center',
     },
     fixedHeight: { height: 180 },
+    swatchRow: {
+      flexDirection: 'row',
+      gap: theme.spacing.sm,
+    },
+    swatchCol: { flex: 1 },
+    swatch: {
+      height: 56,
+      borderRadius: theme.radius.panel,
+      borderWidth: 1,
+      borderColor: theme.color.border.subtle,
+    },
+    swatchLabel: {
+      ...theme.typography.caption,
+      marginTop: theme.spacing.xs,
+      textAlign: 'center',
+    },
+    gradientDemo: {
+      height: 72,
+      borderRadius: theme.radius.panel,
+      borderWidth: 1,
+      borderColor: theme.color.border.subtle,
+      overflow: 'hidden',
+      marginTop: theme.spacing.sm,
+    },
+    listStack: { gap: theme.spacing.xs },
     demoText: {
       ...theme.typography.body,
       color: theme.color.text.secondary,
@@ -55,6 +81,7 @@ export function Gallery({ onBack }: { onBack: () => void }) {
           title="组件展厅"
           leading={
             <IconButton
+              variant="well"
               accessibilityLabel="返回"
               onPress={onBack}
               icon={<AppIcon name="chevron-left" />}
@@ -64,6 +91,42 @@ export function Gallery({ onBack }: { onBack: () => void }) {
       }
     >
       <ScrollView contentContainerStyle={styles.content}>
+        <Section title="页面底色 Screen ground">
+          <View style={styles.swatchRow}>
+            <View style={styles.swatchCol}>
+              <View
+                style={[styles.swatch, { backgroundColor: theme.color.canvas }]}
+              />
+              <Text style={styles.swatchLabel}>画布地 canvas</Text>
+            </View>
+            <View style={styles.swatchCol}>
+              <View
+                style={[
+                  styles.swatch,
+                  { backgroundColor: theme.color.surface.primary },
+                ]}
+              />
+              <Text style={styles.swatchLabel}>卡片 primary</Text>
+            </View>
+            <View style={styles.swatchCol}>
+              <View
+                style={[
+                  styles.swatch,
+                  { backgroundColor: theme.color.surface.sheet },
+                ]}
+              />
+              <Text style={styles.swatchLabel}>覆盖层 sheet</Text>
+            </View>
+          </View>
+          <View style={styles.gradientDemo}>
+            <PageGround />
+          </View>
+          <Text style={styles.swatchLabel}>渐变地 gradient（首页 / 聊天会话）</Text>
+          <Text style={styles.demoText}>
+            内容页是平面画布地，卡片与覆盖层逐级抬升；渐变用于首页与聊天会话面，白色卡片浮于其上。
+          </Text>
+        </Section>
+
         <Section title="Button">
           <View style={styles.row}>
             <Button title="主要" onPress={() => undefined} />
@@ -86,6 +149,12 @@ export function Gallery({ onBack }: { onBack: () => void }) {
               accessibilityLabel="添加"
               onPress={() => undefined}
               icon={<AppIcon name="plus" />}
+            />
+            <IconButton
+              variant="well"
+              accessibilityLabel="顶栏菜单（井样式）"
+              onPress={() => undefined}
+              icon={<AppIcon name="menu" />}
             />
             <Chip
               label="可选中"
@@ -111,15 +180,19 @@ export function Gallery({ onBack }: { onBack: () => void }) {
           />
         </Section>
 
-        <Section title="ListRow / Section">
-          <ListRow
-            title="可点按行"
-            subtitle="点按进入下一页"
-            onPress={() => undefined}
-          />
-          <ListRow title="已选中行" selected onPress={() => undefined} />
-          <ListRow title="危险行" destructive onPress={() => undefined} />
-          <ListRow title="无操作行" />
+        {/* Rows sit in a card: secondary cells need the raised surface
+            beneath them — directly on the canvas ground they vanish. */}
+        <Section card title="ListRow / Section">
+          <View style={styles.listStack}>
+            <ListRow
+              title="可点按行"
+              subtitle="点按进入下一页"
+              onPress={() => undefined}
+            />
+            <ListRow title="已选中行" selected onPress={() => undefined} />
+            <ListRow title="危险行" destructive onPress={() => undefined} />
+            <ListRow title="无操作行" />
+          </View>
         </Section>
 
         <Section title="Card / IconWell">

@@ -1,13 +1,7 @@
-import { useMemo } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { useEffect, useMemo, useState } from 'react';
+import { Pressable, StyleSheet, View } from 'react-native';
 
-import {
-  AppIcon,
-  Button,
-  IconButton,
-  TextField,
-  useTheme,
-} from '@family-ai/shared-ui';
+import { AppIcon, IconButton, TextField, useTheme } from '@family-ai/shared-ui';
 
 export interface ComposerProps {
   text: string;
@@ -20,7 +14,15 @@ export interface ComposerProps {
   onAttach?: () => void;
 }
 
-/** Input row: attachment placeholder + text box + send/stop (design §4). */
+const MAX_INPUT_HEIGHT = 120;
+
+/**
+ * Floating pill input (reference-style): a raised white capsule
+ * hovering over the conversation ground with attach at the left and
+ * a circular send/stop action at the right. The pill stays pill
+ * shaped for one line and softens to bubble radius once the text
+ * wraps multiline; attach/send stay anchored to the bottom edge.
+ */
 export function Composer({
   text,
   onChangeText,
@@ -31,6 +33,18 @@ export function Composer({
   onAttach,
 }: ComposerProps) {
   const theme = useTheme();
+  const minHeight = theme.control.minTouchTarget;
+  // Drive the multiline height explicitly: RN's intrinsic auto-grow keeps
+  // the grown height after the text is cleared programmatically on send,
+  // so the box used to stay multi-line tall with only the placeholder in it.
+  const [inputHeight, setInputHeight] = useState<number>(minHeight);
+
+  useEffect(() => {
+    if (text === '') {
+      setInputHeight(minHeight);
+    }
+  }, [text, minHeight]);
+
   const styles = useMemo(
     () =>
       StyleSheet.create({
@@ -38,23 +52,45 @@ export function Composer({
           flexDirection: 'row',
           alignItems: 'flex-end',
           gap: theme.spacing.sm,
-          paddingHorizontal: theme.spacing.md,
-          paddingVertical: theme.spacing.sm,
-          backgroundColor: theme.color.surface.sheet,
-          borderTopWidth: 1,
-          borderTopColor: theme.color.border.subtle,
+          marginHorizontal: theme.spacing.md,
+          marginBottom: theme.spacing.sm,
+          paddingLeft: theme.spacing.sm,
+          paddingRight: theme.spacing.xs,
+          paddingVertical: theme.spacing.xs,
+          backgroundColor: theme.color.surface.primary,
+          borderWidth: 1,
+          borderColor: theme.color.border.subtle,
+          // Pill while single-line, softer rect once it wraps.
+          borderRadius:
+            inputHeight <= minHeight + 2
+              ? theme.radius.pill
+              : theme.radius.bubble,
+          ...theme.elevation.floating,
         },
         input: {
           flex: 1,
-          // Override TextField's 72pt multiline minHeight so a one-line
-          // composer aligns with the 44pt attach/send buttons; it still
-          // grows with content up to maxHeight.
-          minHeight: theme.control.minTouchTarget,
-          maxHeight: 120,
-          borderRadius: theme.radius.panel,
+          // Borderless on the pill surface; `height` (from
+          // onContentSizeChange) grows up to MAX_INPUT_HEIGHT. The
+          // primary fill matches the container so no seam shows.
+          height: inputHeight,
+          minHeight,
+          maxHeight: MAX_INPUT_HEIGHT,
+          backgroundColor: theme.color.surface.primary,
+          borderWidth: 0,
         },
+        actionButton: {
+          width: theme.control.minTouchTarget,
+          height: theme.control.minTouchTarget,
+          borderRadius: theme.radius.pill,
+          alignItems: 'center',
+          justifyContent: 'center',
+        },
+        sendButton: { backgroundColor: theme.color.accent.primary },
+        sendButtonDisabled: { backgroundColor: theme.color.surface.inset },
+        stopButton: { backgroundColor: theme.color.danger.primary },
+        actionPressed: { opacity: 0.85 },
       }),
-    [theme],
+    [theme, inputHeight, minHeight],
   );
 
   return (
@@ -72,12 +108,61 @@ export function Composer({
         placeholder="问问管家…"
         multiline
         editable={!sending}
+        onContentSizeChange={(event) => {
+          if (text === '') {
+            setInputHeight(minHeight);
+            return;
+          }
+          // contentSize.height includes the vertical padding, so it can
+          // drive the box height directly (clamped to the composer range).
+          const next = Math.min(
+            MAX_INPUT_HEIGHT,
+            Math.max(minHeight, event.nativeEvent.contentSize.height),
+          );
+          setInputHeight(next);
+        }}
         style={styles.input}
       />
       {sending ? (
-        <Button title="停止" variant="danger" accessibilityLabel="停止生成" onPress={onStop} />
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="停止生成"
+          onPress={onStop}
+          style={({ pressed }) => [
+            styles.actionButton,
+            styles.stopButton,
+            pressed && styles.actionPressed,
+          ]}
+        >
+          <AppIcon
+            name="x"
+            size={20}
+            color={theme.color.danger.onDanger}
+          />
+        </Pressable>
       ) : (
-        <Button title="发送" disabled={!canSend} accessibilityLabel="发送" onPress={onSend} />
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="发送"
+          accessibilityState={{ disabled: !canSend }}
+          disabled={!canSend}
+          onPress={onSend}
+          style={({ pressed }) => [
+            styles.actionButton,
+            canSend ? styles.sendButton : styles.sendButtonDisabled,
+            pressed && canSend && styles.actionPressed,
+          ]}
+        >
+          <AppIcon
+            name="arrow-up"
+            size={22}
+            color={
+              canSend
+                ? theme.color.accent.onAccent
+                : theme.color.text.tertiary
+            }
+          />
+        </Pressable>
       )}
     </View>
   );

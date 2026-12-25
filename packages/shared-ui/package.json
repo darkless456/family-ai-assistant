@@ -18,6 +18,7 @@
   "dependencies": {
     "@family-ai/design-tokens": "workspace:*",
     "lucide-react-native": "^1.96.0",
+    "react-native-safe-area-context": "~5.11.1",
     "react-native-svg": "^15.16.2"
   },
   "peerDependencies": {

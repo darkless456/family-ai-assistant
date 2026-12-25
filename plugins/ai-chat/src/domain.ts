@@ -27,12 +27,16 @@ export const THINKING_LABELS: Record<ThinkingLevel, string> = {
   max: '最高',
 };
 
-export const THINKING_DESCRIPTIONS: Record<ThinkingLevel, string> = {
-  off: '不用推理，响应最快',
-  low: '轻量推理',
-  medium: '均衡（新会话默认）',
-  high: '深度推理',
-  max: '最深推理，耗时和用量最高',
+/**
+ * Per-level guidance shown in the picker tip box (design §6): what the
+ * level does, its speed/usage tradeoff, and when to pick it.
+ */
+export const THINKING_TIPS: Record<ThinkingLevel, string> = {
+  off: '不做深入思考，回答最快、最省用量，适合简单问答和闲聊；复杂问题可能想得不够细。',
+  low: '做少量思考，速度快、用量低，适合查信息、简单建议这类日常小问题。',
+  medium: '速度与质量均衡，也是新对话的默认档位，适合大多数日常问题；拿不准时选它。',
+  high: '会更深入地分析，回答更细致，但等待时间更长、用量更高，适合写方案、处理较复杂的问题。',
+  max: '最深推理，会花最多时间和用量反复斟酌，适合特别复杂的问题；日常问题没必要开到最高。',
 };
 
 export const DEFAULT_THINKING_LEVEL: ThinkingLevel = 'medium';
@@ -82,7 +86,10 @@ export function mergeSettings(
   };
 }
 
-/** P0 title rule: first non-empty line, first 24 characters. */
+/** Title length cap shared by the local fallback and AI-generated titles. */
+export const TITLE_MAX_CHARS = 24;
+
+/** Local fallback title rule: first non-empty line, first 24 characters. */
 export function makeTitle(text: string): string {
   const line = text
     .split('\n')
@@ -91,7 +98,37 @@ export function makeTitle(text: string): string {
   if (!line) {
     return DEFAULT_TITLE;
   }
-  return Array.from(line).slice(0, 24).join('');
+  return Array.from(line).slice(0, TITLE_MAX_CHARS).join('');
+}
+
+/**
+ * Clean a model-generated title: first non-empty line, surrounding
+ * quotes, a leading `标题：` prefix, list markers and trailing
+ * punctuation stripped, whitespace collapsed, capped at
+ * TITLE_MAX_CHARS. Returns null when nothing usable remains, so the
+ * caller keeps the local fallback title.
+ */
+export function cleanGeneratedTitle(raw: string): string | null {
+  const line = raw
+    .split('\n')
+    .map((part) => part.trim())
+    .find((part) => part !== '');
+  if (!line) {
+    return null;
+  }
+  const cleaned = line
+    .replace(/^[“"‘'「『]+/, '')
+    .replace(/[”"’'」』]+$/, '')
+    .replace(/^(标题|title)\s*[:：]\s*/i, '')
+    .replace(/^[#>\-•·\s]+/, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/[。！？.!?；;：:、，,]+$/, '');
+  if (!cleaned) {
+    return null;
+  }
+  const capped = Array.from(cleaned).slice(0, TITLE_MAX_CHARS).join('').trim();
+  return capped === '' ? null : capped;
 }
 
 function messageChars(message: ChatStoredMessage): number {

@@ -10,6 +10,7 @@ import {
 } from 'react-native';
 
 import { Button } from './Button';
+import { useSafeInsets } from './Screen';
 import { useTheme } from './theme';
 
 export interface SheetProps {
@@ -39,6 +40,9 @@ export function Sheet({
   children,
 }: SheetProps) {
   const theme = useTheme();
+  // Bottom sheets anchor to the screen edge, outside any Screen, so
+  // they must clear the home indicator / gesture bar themselves.
+  const insets = useSafeInsets();
   const translateY = useRef(new Animated.Value(0)).current;
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
@@ -104,7 +108,10 @@ export function Sheet({
           backgroundColor: theme.color.surface.sheet,
           borderTopLeftRadius: theme.radius.sheet,
           borderTopRightRadius: theme.radius.sheet,
-          padding: theme.spacing.lg,
+          paddingTop: theme.spacing.lg,
+          paddingBottom: theme.spacing.lg + insets.bottom,
+          paddingLeft: theme.spacing.lg + insets.left,
+          paddingRight: theme.spacing.lg + insets.right,
           ...theme.elevation.floatingRaised,
         },
         handleArea: {
@@ -126,7 +133,7 @@ export function Sheet({
         },
         title: { ...theme.typography.title, flex: 1 },
       }),
-    [theme],
+    [theme, insets],
   );
 
   return (

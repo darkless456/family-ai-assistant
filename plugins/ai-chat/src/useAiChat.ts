@@ -9,6 +9,7 @@ import type {
 
 import {
   buildHistory,
+  cleanGeneratedTitle,
   createId,
   isProfileAvailable,
   makeTitle,
@@ -102,6 +103,9 @@ export function useAiChat(ctx: PluginContext | null): UseAiChatResult {
 
   const abortRef = useRef<AbortController | null>(null);
   const sendingRef = useRef(false);
+  const titleGenInFlightRef = useRef<Set<string>>(new Set());
+  // Profiles whose model list was already warmed this mount (prefetch).
+  const warmedProfilesRef = useRef<Set<string>>(new Set());
 
   const permissionDenied = ctx ? !ctx.hasPermission('ai.use') : false;
   const activeSession =
@@ -177,19 +181,28 @@ export function useAiChat(ctx: PluginContext | null): UseAiChatResult {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ctx, storage]);
 
-  // Fill a missing modelId with the profile's first model (design §5.2).
+  // Warm the host model cache once per profile as soon as chat is
+  // ready (fire-and-forget), and fill a missing modelId with the
+  // profile's first model from the same fetch (design §5.2). Without
+  // the warm-up, the first picker open on a returning session (whose
+  // modelId is already set) paid a cold gateway request behind a
+  // spinner; now the fetch overlaps the user reading/typing. The
+  // host dedupes concurrent listModels calls per profile.
   useEffect(() => {
     if (
       !ctx ||
       !ready ||
       !profilesLoaded ||
       permissionDenied ||
-      !selection.profileId ||
-      selection.modelId
+      !selection.profileId
     ) {
       return;
     }
     const profileId = selection.profileId;
+    if (warmedProfilesRef.current.has(profileId)) {
+      return;
+    }
+    warmedProfilesRef.current.add(profileId);
     let cancelled = false;
     ctx.ai
       .listModels(profileId)
@@ -240,6 +253,25 @@ export function useAiChat(ctx: PluginContext | null): UseAiChatResult {
   const updateSelection = (patch: Partial<SelectionState>): void => {
     const next = { ...selection, ...patch };
     setSelection(next);
+    // Remember the confirmed choice as the last-used default: a draft
+    // confirm (no session yet) must persist somewhere (design §5.2
+    // "确认才落盘"), and new sessions inherit it from settings. Without
+    // this, draft confirms were memory-only and new sessions reverted
+    // to the settings-page defaults (model/thinking appeared forgotten).
+    if (storage) {
+      const nextSettings = mergeSettings({
+        ...settings,
+        profileId: next.profileId || undefined,
+        modelId: next.modelId || undefined,
+        thinkingLevel: next.thinkingLevel,
+      });
+      setSettings(nextSettings);
+      storage
+        .saveSettings(nextSettings)
+        .catch((error: unknown) =>
+          setNotice(normalizeErrorMessage(error)),
+        );
+    }
     if (!activeSession || !storage) {
       return;
     }
@@ -248,6 +280,9 @@ export function useAiChat(ctx: PluginContext | null): UseAiChatResult {
       profileId: next.profileId,
       modelId: next.modelId,
       thinkingLevel: next.thinkingLevel,
+      // Selecting in this session counts as using it: keep it the
+      // most-recent session so re-entering chat lands back on it.
+      updatedAt: Date.now(),
     };
     setSessions((prev) => upsertSession(prev, updated));
     storage
@@ -388,6 +423,67 @@ export function useAiChat(ctx: PluginContext | null): UseAiChatResult {
     return current;
   };
 
+  // AI session title (Codex-style): after the first exchange completes,
+  // ask the session model (thinking off, temperature 0) to summarize a
+  // short title from that exchange. Fire-and-forget with a 15s timeout:
+  // the local heuristic title stays unless the model returns a clean
+  // one, and chat is never blocked. `session.title` is the heuristic
+  // title captured at trigger time; generation backs off if the stored
+  // title changed meanwhile or the session was deleted.
+  const generateAiTitle = (
+    session: ChatSession,
+    firstUserText: string,
+    assistantText: string,
+  ): void => {
+    if (!ctx || !storage || titleGenInFlightRef.current.has(session.id)) {
+      return;
+    }
+    titleGenInFlightRef.current.add(session.id);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15_000);
+    void (async () => {
+      try {
+        const result = await ctx.ai.streamChat(
+          {
+            profileId: session.profileId,
+            model: session.modelId,
+            thinkingLevel: 'off',
+            temperature: 0,
+            signal: controller.signal,
+            messages: [
+              {
+                role: 'system',
+                content:
+                  '你是标题生成器。根据下面的对话，用10个字以内概括对话主题作为标题。只输出标题本身，不要引号，不要句尾标点，不要任何解释或前缀。',
+              },
+              {
+                role: 'user',
+                content: `用户说：${firstUserText.slice(0, 500)}\n助手回复：${assistantText.slice(0, 500)}`,
+              },
+            ],
+          },
+        );
+        const cleaned = cleanGeneratedTitle(result.content);
+        if (!cleaned) {
+          return;
+        }
+        const index = await storage.loadSessionIndex();
+        const current = index.find((entry) => entry.id === session.id);
+        if (!current || current.title !== session.title) {
+          return;
+        }
+        setSessions(
+          await storage.upsertSession({ ...current, title: cleaned }),
+        );
+      } catch {
+        // Keep the local fallback title.
+      } finally {
+        clearTimeout(timer);
+        titleGenInFlightRef.current.delete(session.id);
+      }
+    })();
+  };
+
   const validateSelection = (): boolean => {
     if (profilesLoaded && profiles.length > 0) {
       if (!isProfileAvailable(selection.profileId, profiles)) {
@@ -445,12 +541,10 @@ export function useAiChat(ctx: PluginContext | null): UseAiChatResult {
     }
 
     const hasUser = working.some((message) => message.role === 'user');
+    const isFirstExchange = !hasUser && session.title === DEFAULT_TITLE;
     session = {
       ...session,
-      title:
-        !hasUser && session.title === DEFAULT_TITLE
-          ? makeTitle(trimmed)
-          : session.title,
+      title: isFirstExchange ? makeTitle(trimmed) : session.title,
       updatedAt: now,
     };
     setSessions(await storage.upsertSession(session));
@@ -485,6 +579,14 @@ export function useAiChat(ctx: PluginContext | null): UseAiChatResult {
       history,
     );
     await storage.saveMessages(session.id, final);
+    if (isFirstExchange) {
+      const assistant = final.find(
+        (message) => message.id === assistantMessage.id,
+      );
+      if (assistant?.status === 'done' && assistant.text.trim() !== '') {
+        generateAiTitle(session, trimmed, assistant.text);
+      }
+    }
     return true;
   };
 
@@ -547,6 +649,17 @@ export function useAiChat(ctx: PluginContext | null): UseAiChatResult {
       history,
     );
     await storage.saveMessages(requestSession.id, final);
+    if (userIndex === 0) {
+      const assistant = final.find((message) => message.id === messageId);
+      const firstUser = reset[userIndex];
+      if (
+        assistant?.status === 'done' &&
+        assistant.text.trim() !== '' &&
+        firstUser
+      ) {
+        generateAiTitle(requestSession, firstUser.text, assistant.text);
+      }
+    }
     return true;
   };
 

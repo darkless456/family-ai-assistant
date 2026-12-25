@@ -27,6 +27,9 @@ export function Banner({
         base: {
           padding: theme.spacing.md,
           borderRadius: theme.radius.panel,
+          // Hairline keeps the tone wash defined on canvas/gradient grounds.
+          borderWidth: 1,
+          borderColor: theme.color.border.subtle,
         },
         info: { backgroundColor: theme.color.surface.inset },
         danger: { backgroundColor: theme.color.danger.wash },

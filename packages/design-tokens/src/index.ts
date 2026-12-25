@@ -130,6 +130,7 @@ export const accentTints: Record<AccentTintId, AccentTint> = {
 export interface SemanticColorTokens {
   /** Page background. Alias of `page`, kept for existing callers. */
   background: string;
+  /** Flat content-page ground under raised cards; gradient grounds excepted. */
   canvas: string;
   page: string;
   surface: {
@@ -155,7 +156,7 @@ export interface SemanticColorTokens {
   amber: { primary: string };
   ok: { primary: string; wash: string; mint: string };
   danger: { primary: string; wash: string; onDanger: string };
-  /** Home ground gradient ends; middle stop is `page`. See `gradient`. */
+  /** Gradient ground ends (home/chat); middle stop is `page`. See `gradient`. */
   ground: { cool: string; warm: string };
   /** Fixed group hues for icon wells; never follow the accent tint. */
   hue: {

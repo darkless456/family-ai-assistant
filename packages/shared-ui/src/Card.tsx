@@ -19,7 +19,9 @@ export interface CardProps {
 
 /**
  * Raised panel surface (dashboard cards, grouped settings sections):
- * surface.primary on the page, panel radius, resting elevation.
+ * surface.primary on the canvas ground, panel radius, resting
+ * elevation, plus a hairline so the edge stays defined where the
+ * ground is close in value (canvas, sheet, home gradient, dark).
  */
 export function Card({ children, onPress, accessibilityLabel, style }: CardProps) {
   const theme = useTheme();
@@ -29,6 +31,8 @@ export function Card({ children, onPress, accessibilityLabel, style }: CardProps
         base: {
           borderRadius: theme.radius.panel,
           backgroundColor: theme.color.surface.primary,
+          borderWidth: 1,
+          borderColor: theme.color.border.subtle,
           padding: theme.spacing.md,
           ...theme.elevation.resting,
         },

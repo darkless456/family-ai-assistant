@@ -67,48 +67,68 @@ export function ChatScreen(props: RouteSlotProps) {
       marginHorizontal: theme.spacing.md,
       marginTop: theme.spacing.sm,
     },
+    // Floating toolbar (no bar surface or hairline): the side wells
+    // and the bare centered title stack sit directly on the gradient
+    // ground, chat messages begin right below — floating like the
+    // reference header, but without a heavy band across the top.
     header: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: theme.spacing.sm,
       paddingHorizontal: theme.spacing.md,
       paddingVertical: theme.spacing.sm,
-      backgroundColor: theme.color.surface.sheet,
-      borderBottomWidth: 1,
-      borderBottomColor: theme.color.border.subtle,
     },
-    headerTitleButton: {
+    // Reserved when no onBack is supplied (embedded route): keeps the
+    // centered title block and the menu button in the same slots
+    // instead of collapsing the left side.
+    headerSpacer: {
+      width: theme.control.minTouchTarget,
+      minHeight: theme.control.minTouchTarget,
+    },
+    // Bare centered title stack (no pill chrome): the reference
+    // capsule carries a persistent avatar identity — short and
+    // pictorial — while a session title is variable-length text with
+    // a model subtitle, so a pill squeezes it like a search field.
+    // The whole stack opens the model picker; pill-shaped pressed
+    // tint is the only chrome, shown on press.
+    headerSelector: {
       flex: 1,
       minWidth: 0,
+      alignItems: 'center',
       justifyContent: 'center',
       minHeight: theme.control.minTouchTarget,
+      paddingHorizontal: theme.spacing.sm,
+      borderRadius: theme.radius.pill,
+    },
+    headerSelectorPressed: {
+      backgroundColor: theme.color.surface.pressed,
     },
     headerTitle: {
       ...theme.typography.heading,
+      alignSelf: 'stretch',
+      textAlign: 'center',
     },
-    headerTitlePressed: {
-      opacity: 0.6,
-    },
-    headerSubtitleRow: {
+    headerSelectorRow: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: theme.spacing.xs,
       marginTop: theme.spacing.xs,
+      maxWidth: '100%',
     },
-    headerSubtitle: {
+    headerSelectorText: {
       ...theme.typography.caption,
-      // De-emphasized vs the session title: model/thinking is meta, and
-      // long model names must not read as the header's main text.
       color: theme.color.text.tertiary,
       flexShrink: 1,
     },
     // Android uses adjustResize (window shrinks); iOS needs padding.
     keyboardArea: { flex: 1 },
+    // Native View wrapper for the empty state (see ListEmptyComponent).
+    emptyWrapper: { flex: 1 },
   });
 
   if (!ctx) {
     return (
-      <Screen>
+      <Screen ground="gradient">
         <EmptyState title="插件未启用" />
       </Screen>
     );
@@ -116,7 +136,7 @@ export function ChatScreen(props: RouteSlotProps) {
 
   if (!chat.ready) {
     return (
-      <Screen>
+      <Screen ground="gradient">
         <LoadingState />
       </Screen>
     );
@@ -141,29 +161,33 @@ export function ChatScreen(props: RouteSlotProps) {
 
   return (
     <Screen
+      ground="gradient"
       header={
         <View style={styles.header}>
           {props.onBack ? (
             <IconButton
+              variant="well"
               accessibilityLabel="返回管家首页"
               onPress={props.onBack}
               icon={<AppIcon name="chevron-left" />}
             />
-          ) : null}
+          ) : (
+            <View style={styles.headerSpacer} />
+          )}
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={`选择模型与思考深度，当前 ${shortModelName(chat.selection.modelId)}，${THINKING_LABELS[chat.selection.thinkingLevel]}`}
             onPress={() => setPickerOpen(true)}
             style={({ pressed }) => [
-              styles.headerTitleButton,
-              pressed && styles.headerTitlePressed,
+              styles.headerSelector,
+              pressed && styles.headerSelectorPressed,
             ]}
           >
             <Text style={styles.headerTitle} numberOfLines={1}>
               {title}
             </Text>
-            <View style={styles.headerSubtitleRow}>
-              <Text style={styles.headerSubtitle} numberOfLines={1}>
+            <View style={styles.headerSelectorRow}>
+              <Text style={styles.headerSelectorText} numberOfLines={1}>
                 {`${shortModelName(chat.selection.modelId)} · ${THINKING_LABELS[chat.selection.thinkingLevel]}`}
               </Text>
               <AppIcon
@@ -174,6 +198,7 @@ export function ChatScreen(props: RouteSlotProps) {
             </View>
           </Pressable>
           <IconButton
+            variant="well"
             accessibilityLabel="会话列表"
             onPress={() => setDrawerOpen(true)}
             icon={<AppIcon name="menu" />}
@@ -226,24 +251,30 @@ export function ChatScreen(props: RouteSlotProps) {
           />
         )}
         contentContainerStyle={{ paddingVertical: theme.spacing.sm }}
+        // Inverted-list counter-flip is cloned onto the empty element's
+        // style/onLayout by VirtualizedList; EmptyState (function comp)
+        // drops those props, so wrap it in a native View to receive them
+        // — otherwise the empty state renders upside down.
         ListEmptyComponent={
-          <EmptyState
-            icon={
-              <IconWell backgroundColor={theme.color.voice.wash} size={56}>
-                <AppIcon
-                  name="message-circle"
-                  size={28}
-                  color={theme.color.voice.primary}
-                />
-              </IconWell>
-            }
-            title="你好，我是家庭AI管家"
-            message={
-              chat.profilesLoaded && chat.profiles.length === 0
-                ? NO_PROFILE_GUIDANCE
-                : '在下方输入问题开始对话；点击顶部标题下方的模型名可以切换模型与思考深度。'
-            }
-          />
+          <View style={styles.emptyWrapper}>
+            <EmptyState
+              icon={
+                <IconWell backgroundColor={theme.color.voice.wash} size={56}>
+                  <AppIcon
+                    name="message-circle"
+                    size={28}
+                    color={theme.color.voice.primary}
+                  />
+                </IconWell>
+              }
+              title="你好，我是家庭AI管家"
+              message={
+                chat.profilesLoaded && chat.profiles.length === 0
+                  ? NO_PROFILE_GUIDANCE
+                  : '在下方输入问题开始对话；点击顶部模型名可以切换模型与思考深度。'
+              }
+            />
+          </View>
         }
       />
 

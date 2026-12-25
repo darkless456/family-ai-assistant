@@ -2,7 +2,10 @@ import { useEffect, useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { StatusBar } from 'expo-status-bar';
-import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
+import {
+  SafeAreaProvider,
+  initialWindowMetrics,
+} from 'react-native-safe-area-context';
 
 import {
   APP_ICON_NAMES,
@@ -72,6 +75,7 @@ function PluginRouteHost({
           title={plugin.manifest.name}
           leading={
             <IconButton
+              variant="well"
               accessibilityLabel="返回管家首页"
               onPress={onBack}
               icon={<AppIcon name="chevron-left" />}
@@ -82,26 +86,6 @@ function PluginRouteHost({
     >
       <Text style={styles.empty}>该插件没有页面。</Text>
     </Screen>
-  );
-}
-
-/** Home ground: diagonal cool -> page -> warm gradient from tokens. */
-function HomeGradient() {
-  const theme = useTheme();
-  return (
-    <Svg style={StyleSheet.absoluteFill} width="100%" height="100%">
-      <Defs>
-        <LinearGradient id="homeGround" x1="0" y1="0" x2="1" y2="1">
-          <Stop offset="0" stopColor={theme.color.ground.cool} />
-          <Stop
-            offset={String(theme.gradient.stops[1])}
-            stopColor={theme.color.page}
-          />
-          <Stop offset="1" stopColor={theme.color.ground.warm} />
-        </LinearGradient>
-      </Defs>
-      <Rect x="0" y="0" width="100%" height="100%" fill="url(#homeGround)" />
-    </Svg>
   );
 }
 
@@ -219,8 +203,7 @@ function HostShell() {
       : '';
 
   return (
-    <Screen>
-      <HomeGradient />
+    <Screen ground="gradient">
       <ScrollView contentContainerStyle={styles.container}>
         <Text style={styles.title}>家庭AI管家</Text>
         <Text style={styles.subtitle}>今天想让管家帮什么忙？</Text>
@@ -325,9 +308,13 @@ function ThemedStatusBar() {
 
 export default function App() {
   return (
-    <ThemeProvider>
-      <ThemedStatusBar />
-      <HostShell />
-    </ThemeProvider>
+    // Native safe-area insets for Screen; initialWindowMetrics seeds the
+    // first frame synchronously from native constants (no 0-inset flash).
+    <SafeAreaProvider initialMetrics={initialWindowMetrics}>
+      <ThemeProvider>
+        <ThemedStatusBar />
+        <HostShell />
+      </ThemeProvider>
+    </SafeAreaProvider>
   );
 }

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   buildHistory,
+  cleanGeneratedTitle,
   formatSessionListTime,
   makeTitle,
   mergeSettings,
@@ -39,6 +40,35 @@ describe('makeTitle', () => {
 
   it('falls back to the default title for blank text', () => {
     expect(makeTitle('  \n ')).toBe('新对话');
+  });
+});
+
+describe('cleanGeneratedTitle', () => {
+  it('passes a plain title through', () => {
+    expect(cleanGeneratedTitle('如何学习吉他')).toBe('如何学习吉他');
+  });
+
+  it('strips quotes, prefix and trailing punctuation', () => {
+    expect(cleanGeneratedTitle('“标题：春天旅游计划。”')).toBe('春天旅游计划');
+    expect(cleanGeneratedTitle('# 我的旅行计划！')).toBe('我的旅行计划');
+  });
+
+  it('takes the first non-empty line', () => {
+    expect(cleanGeneratedTitle('\n猫咪喂养指南\n这是多余的解释')).toBe(
+      '猫咪喂养指南',
+    );
+  });
+
+  it('returns null when nothing usable remains', () => {
+    expect(cleanGeneratedTitle('  \n ')).toBeNull();
+    expect(cleanGeneratedTitle('“”')).toBeNull();
+    expect(cleanGeneratedTitle('。')).toBeNull();
+  });
+
+  it('caps at 24 characters', () => {
+    const cleaned = cleanGeneratedTitle('字'.repeat(30));
+    expect(cleaned).not.toBeNull();
+    expect(Array.from(cleaned ?? '')).toHaveLength(24);
   });
 });
 

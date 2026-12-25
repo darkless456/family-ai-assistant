@@ -1,31 +1,37 @@
-import { useState } from 'react';
 import { Alert, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import {
   Button,
-  Chip,
   LoadingState,
   Section,
   TextField,
   useTheme,
 } from '@family-ai/shared-ui';
 
-import { NO_PROFILE_GUIDANCE, firstProfileId } from '../domain';
 import { usePluginCtx } from '../runtime';
 import type { SettingsSlotProps } from '../types';
 import { useAiChat, type UseAiChatResult } from '../useAiChat';
-import { ModelPickerSheet } from './ModelPickerSheet';
-import { ThinkingPicker } from './ThinkingPicker';
 
-/** Settings form body; shared by the `settings` slot and the in-chat sheet. */
+/**
+ * Settings form body; shared by the `settings` slot and the in-chat sheet.
+ *
+ * Gateway/model/thinking are deliberately not configured here: they are
+ * per-session, changed from the chat header selector, and the last
+ * confirmed choice is remembered as the new-session default (see
+ * `updateSelection`). Keeping a second copy here only let the two
+ * diverge. What remains is chat-wide only: the system prompt and
+ * clearing history.
+ */
 export function SettingsBody({ chat }: { chat: UseAiChatResult }) {
   const theme = useTheme();
-  const [pickerOpen, setPickerOpen] = useState(false);
 
   const styles = StyleSheet.create({
+    // Canvas ground (same as Screen) so the white section cards sit a
+    // level above it — also when rendered as the standalone settings
+    // slot without a Screen wrapper.
     container: {
       flex: 1,
-      backgroundColor: theme.color.background,
+      backgroundColor: theme.color.canvas,
     },
     content: {
       padding: theme.spacing.lg,
@@ -34,20 +40,6 @@ export function SettingsBody({ chat }: { chat: UseAiChatResult }) {
     caption: {
       ...theme.typography.caption,
       marginTop: theme.spacing.xs,
-    },
-    chipsRow: {
-      flexDirection: 'row',
-      flexWrap: 'wrap',
-      gap: theme.spacing.sm,
-    },
-    valueRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: theme.spacing.md,
-    },
-    valueText: {
-      ...theme.typography.body,
-      flex: 1,
     },
   });
 
@@ -77,46 +69,10 @@ export function SettingsBody({ chat }: { chat: UseAiChatResult }) {
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="interactive"
       >
-        <Section card title="默认网关配置">
-          {chat.profiles.length === 0 ? (
-            <Text style={styles.caption}>{NO_PROFILE_GUIDANCE}</Text>
-          ) : (
-            <View style={styles.chipsRow}>
-              {chat.profiles.map((profile) => (
-                <Chip
-                  key={profile.id}
-                  label={profile.name}
-                  selected={chat.settings.profileId === profile.id}
-                  onPress={() =>
-                    chat.updateSettings({ profileId: profile.id })
-                  }
-                />
-              ))}
-            </View>
-          )}
-        </Section>
-
-        <Section card title="默认模型">
-          <View style={styles.valueRow}>
-            <Text style={styles.valueText} numberOfLines={1}>
-              {chat.settings.modelId ?? '未设置'}
-            </Text>
-            <Button
-              title="选择模型"
-              variant="secondary"
-              onPress={() => setPickerOpen(true)}
-            />
-          </View>
+        <Section card title="模型与思考深度">
           <Text style={styles.caption}>
-            新会话继承以上默认配置；已有会话的模型在聊天页顶部芯片修改。
+            网关、模型和思考深度在聊天页顶部点击模型名即可切换；新会话会沿用上一次的选择。
           </Text>
-        </Section>
-
-        <Section card title="默认思考深度">
-          <ThinkingPicker
-            value={chat.settings.thinkingLevel}
-            onChange={(level) => chat.updateSettings({ thinkingLevel: level })}
-          />
         </Section>
 
         <Section card title="系统提示词">
@@ -135,26 +91,6 @@ export function SettingsBody({ chat }: { chat: UseAiChatResult }) {
           <Button title="清空全部会话" variant="danger" onPress={confirmClear} />
         </Section>
       </ScrollView>
-
-      <ModelPickerSheet
-        visible={pickerOpen}
-        profiles={chat.profiles}
-        selection={{
-          profileId:
-            chat.settings.profileId ?? firstProfileId(chat.profiles),
-          modelId: chat.settings.modelId ?? '',
-          thinkingLevel: chat.settings.thinkingLevel,
-        }}
-        loadModels={chat.loadModels}
-        onConfirm={(next) =>
-          chat.updateSettings({
-            profileId: next.profileId || undefined,
-            modelId: next.modelId || undefined,
-            thinkingLevel: next.thinkingLevel,
-          })
-        }
-        onClose={() => setPickerOpen(false)}
-      />
     </View>
   );
 }
@@ -170,7 +106,7 @@ export function SettingsScreen(props: SettingsSlotProps) {
       <View
         style={{
           flex: 1,
-          backgroundColor: theme.color.background,
+          backgroundColor: theme.color.canvas,
           padding: theme.spacing.lg,
         }}
       >

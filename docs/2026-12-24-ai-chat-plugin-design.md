@@ -12,7 +12,7 @@
 
 范围内（P0，首版实现）：
 
-- 会话管理：新建 / 切换 / 删除会话，标题自动取首条用户消息，本地持久化，重启可恢复；
+- 会话管理：新建 / 切换 / 删除会话，标题由 AI 在首轮回复后自动总结（失败回落首行截断），本地持久化，重启可恢复；
 - 流式聊天：发送、增量渲染、停止生成、失败重试，流式状态落库（`streaming` 未完成消息重启后标记为 `aborted`）；
 - **选模型**：网关配置（profile）+ 模型两级选择，列表来自 `ctx.ai.listModels(profileId)`，拉不到时支持手填模型名；
 - **选思考深度**：`off | low | medium | high | max` 五档，逐会话保存、逐条消息快照，思考过程（reasoning）可折叠展示；
@@ -61,9 +61,9 @@ export const aiChatPlugin: FamilyPlugin = {
 
 | 界面 | 位置 | 内容 |
 |---|---|---|
-| 聊天页 | `route` 插槽 | 顶栏（会话抽屉入口、标题、模型选择芯片）、消息列表、输入区（思考档位行 + 附件位 + 文本框 + 发送/停止） |
+| 聊天页 | `route` 插槽 | 顶栏（返回、居中标题 + 模型选择芯片、会话抽屉入口；整块点击开模型 Sheet）、消息列表、输入区（思考档位行 + 附件位 + 文本框 + 发送/停止） |
 | 会话抽屉 | 聊天页内层（Sheet） | 会话列表（标题、更新时间、当前模型小字）、新建、删除（二次确认）、设置入口 |
-| 模型选择 Sheet | 聊天页内层 | 网关配置选择 → 模型搜索/列表/手动输入 → 思考深度五档，草稿态，确认后生效 |
+| 模型选择 Sheet | 聊天页内层 | 网关配置选择 → 模型搜索/列表 → 思考深度五档，草稿态，确认后生效 |
 | 设置页 | `settings` 插槽 | 默认配置（profile/模型/思考深度/可选系统提示词）、清空全部会话 |
 | 首页卡片 | `homeCard` 插槽 | 最近会话标题与更新时间，点击打开聊天页（`onPress` 由宿主装配器注入，见 §10） |
 
@@ -86,7 +86,7 @@ type SettingsSlotProps = { ctx?: PluginContext };
 - profile 列表：`ctx.ai.getProfiles()`（只含 `{id, name, baseUrl, apiKeyRef, …}`，无密钥）。插件**不提供新建/编辑 profile 的入口**——`AIServiceContract` 无此能力（宿主内部 `AIService.createProfile/deleteProfile` 存在但未进契约、也无 UI）。现状：宿主设置页尚不存在，默认 profile 由 `host/bootstrap.ts` 从环境变量种子创建——`EXPO_PUBLIC_AI_API_BASE_URL` / `EXPO_PUBLIC_AI_API_KEY`（`apps/mobile/.env.dev` 等，见 `.env.example`，按 `baseUrl` 去重，key 拷入 SecureStore；属 BYOK 开发便利，正式发布应走宿主设置页录入）。插件在无 profile 时只显示与现状一致的引导文案（「尚未配置 AI 网关：在 `apps/mobile/.env.dev` 填入 `EXPO_PUBLIC_AI_API_BASE_URL` 与 `EXPO_PUBLIC_AI_API_KEY` 后重新打包」，与 `App.tsx` 首页提示同口径），发送禁用；设置页落地后文案再改为指向设置页。另注：`getProfiles()` 按 `name ASC` 排序（`HostRepository.listProfiles`），「第一个 profile」指名称序第一，非创建时间序——插件兜底选择不依赖创建顺序（见 §5.2）。
 - 模型列表：`ctx.ai.listModels(profileId)`。宿主侧有 5 分钟缓存，插件侧不自建第二份缓存；切换 profile 后以新 `profileId` 重新拉取。列表可能有数百个模型（OpenRouter 类），Sheet 内必须有搜索框，列表用 `FlatList` 虚拟化。
 - **显式传 `profileId`**：宿主在未传时默认取第一个 profile。插件有明确选择时必须显式传选中的 `profileId`，避免用户配了多个网关时「默认第一个」与界面显示不一致。
-- 拉取失败 / 返回空：Sheet 展示可重试的错误空状态，并开放**手动填写模型名**（文本输入确认，trim 非空校验）。手动值与列表值一视同仁地保存为 `modelId`。
+- 拉取失败 / 返回空：Sheet 展示可重试的错误空状态；不提供手动填写模型名（2026-12-25 按用户要求移除），模型只能来自网关列表。
 
 ### 5.2 保存粒度与生效时机
 
@@ -104,7 +104,7 @@ type SettingsSlotProps = { ctx?: PluginContext };
 
 ### 5.3 失效模型处理
 
-- 会话/默认里存的模型若不在当前 profile 模型列表中（网关下架等）：不静默替换，Sheet 里标记「已不在列表」，发送时仍按存储值尝试（手填模型网关可能接受），被网关拒绝则走 §7 的错误路径并提示重选。
+- 会话/默认里存的模型若不在当前 profile 模型列表中（网关下架等）：不静默替换，Sheet 里标记「已不在列表」，发送时仍按存储值尝试，被网关拒绝则走 §7 的错误路径并提示重选。
 - profile 被删（列表中找不到存的 `profileId`）：Picker 选中态回到第一个可用 profile，模型草稿置空要求重选；已打开的旧会话同样在下一次打开 Sheet 时纠正，发送前做一次存在性校验，校验失败则阻止发送并打开 Sheet。
 
 ### 5.4 当前模型展示
@@ -148,7 +148,7 @@ result = await ctx.ai.streamChat(
 - 宿主 `streamChat` 的收尾顺序（`ai-service.ts`）：成功时先调 `onDone(result)` 再 resolve Promise；出错时先调 `onError` 再抛异常。插件以 Promise 的成功/失败为准收尾状态（成功 → `done` 并用 `StreamChatResult` 回填模型/`finishReason`；抛错 → `error`），不要在 `onDone`/`onError` 里再重复置态。
 - 停止：发送时创建 `AbortController` 存 ref，输入区按钮在生成中切换为「停止」；`abort()` 后宿主停止读取并以 `code: 'aborted'` 的异常抛错（该错误类型在宿主内部、插件不可见，**不要靠解析错误消息/类型区分**）。插件凭自己持有的 `controller.signal.aborted` 判定：已中止 → 在途消息置 `aborted`，未中止的抛错 → `error`。部分回答只存在于插件经 `onContent`/`onReasoning` 累积的缓冲里（抛错不带回 partial result），须持续累积到在途消息，才能「保留已生成部分」（可读、可重试）。
 - 重试：失败/已停止的助手气泡带「重试」，复用其上一条用户消息内容重新流式填充同一条气泡（不新增用户消息）；重试用会话当前所选模型/档位，气泡快照随之更新。
-- 标题：新会话第一条用户消息落库时，取其首行前 24 字为标题（纯本地规则，不额外调模型）。
+- 标题：新会话先本地取首条用户消息首行前 24 字占位；首轮助手回复完成后异步用同一会话模型（`thinkingLevel: off`、温度 0、15 秒超时）总结 10 字内标题，清洗后替换并落盘（Codex 式后台生成）；失败、超时或会话已被删/改名则保留本地标题，不阻塞聊天。重试首条消息成功时同样触发。
 - 不可达状态：无 profile / 无模型 / 生成中，发送按钮禁用并给对应文案，不发空请求。
 
 ## 8. 上下文拼装
@@ -234,7 +234,7 @@ interface ChatStoredMessage {
 
 | 期 | 内容 | 备注 |
 |---|---|---|
-| P0（本设计首版） | manifest（仅 `ai.use`）、聊天页、会话 CRUD 与持久化、选模型（profile+手动）、选思考深度五档、流式/停止/重试、reasoning 折叠、插件设置页、首页卡片（继续上次会话） | 无新三方依赖；目标：根目录 `pnpm typecheck`/`lint`/`test`（CI 三件套）全绿，`domain` 纯逻辑单测（vitest 已就绪，见 §13/§14），注册插件后经宿主 route 装配手工走查端到端发送链路（`settings`/`homeCard` 装配未落地前仅编译验证，见 §10） |
+| P0（本设计首版） | manifest（仅 `ai.use`）、聊天页、会话 CRUD 与持久化、选模型（profile+模型列表）、选思考深度五档、流式/停止/重试、reasoning 折叠、插件设置页、首页卡片（继续上次会话） | 无新三方依赖；目标：根目录 `pnpm typecheck`/`lint`/`test`（CI 三件套）全绿，`domain` 纯逻辑单测（vitest 已就绪，见 §13/§14），注册插件后经宿主 route 装配手工走查端到端发送链路（`settings`/`homeCard` 装配未落地前仅编译验证，见 §10） |
 | P1 | 附件：图/文件选取与预览（`ctx.files`）、发送时组 `ContentPart[]`；`ai.ask` 意图消费 | 附件依赖 §12 的数据转换缺口先补宿主能力；`ai.ask` 依赖 §12 第 6 项意图销毁修复；manifest 届时加 `files.read`/`files.write` |
 | P2 | Markdown 渲染（评估依赖）、长会话虚拟列表优化、分享接入（`shareTarget` 宿主摄入）、气泡上的「设为提醒/加入购物清单」（发意图，届时加相应权限）、首页卡片摘要 | 每项新依赖/新权限单独评审 |
 

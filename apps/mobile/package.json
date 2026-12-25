@@ -12,10 +12,10 @@
     "android:dev": "node scripts/sync-env.js dev && expo run:android --port 9001",
     "android:test": "node scripts/sync-env.js test && expo run:android --port 9001",
     "android:prod": "node scripts/sync-env.js prod && expo run:android --variant release --port 9001",
-    "ios": "expo run:ios --port 9001",
-    "ios:dev": "node scripts/sync-env.js dev && expo run:ios --port 9001",
-    "ios:test": "node scripts/sync-env.js test && expo run:ios --port 9001",
-    "ios:prod": "node scripts/sync-env.js prod && expo run:ios --configuration Release --port 9001",
+    "ios": "expo run:ios --port 9001 --device",
+    "ios:dev": "node scripts/sync-env.js dev && expo run:ios --port 9001 --device",
+    "ios:test": "node scripts/sync-env.js test && expo run:ios --port 9001 --device",
+    "ios:prod": "node scripts/sync-env.js prod && expo run:ios --configuration Release --port 9001 --device",
     "export:dev": "node scripts/sync-env.js dev && expo export --platform android --clear",
     "export:test": "node scripts/sync-env.js test && expo export --platform android --clear",
     "export:prod": "node scripts/sync-env.js prod && expo export --platform android --clear",
@@ -41,6 +41,7 @@
     "react-native": "0.88.2",
     "react-native-mmkv": "^4.3.2",
     "react-native-nitro-modules": "0.37.2",
+    "react-native-safe-area-context": "~5.11.1",
     "react-native-svg": "^15.16.2"
   },
   "devDependencies": {
