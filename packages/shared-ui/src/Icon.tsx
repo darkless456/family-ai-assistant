@@ -11,6 +11,7 @@ import {
   ChevronUp,
   CircleUserRound,
   House,
+  Image as ImageIcon,
   LayoutGrid,
   Menu,
   MessageCircle,
@@ -19,6 +20,7 @@ import {
   RotateCcw,
   Settings,
   SlidersHorizontal,
+  Smile,
   Sparkles,
   Trash2,
   UsersRound,
@@ -49,6 +51,8 @@ const ICONS = {
   'sliders-horizontal': SlidersHorizontal,
   'users-round': UsersRound,
   'layout-grid': LayoutGrid,
+  smile: Smile,
+  image: ImageIcon,
 } as const;
 
 export type AppIconName = keyof typeof ICONS;

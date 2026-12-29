@@ -55,6 +55,7 @@ function makeContext(granted: string[]): Harness {
     prepareAttachment: vi.fn(async () => {
       throw new Error('not used');
     }),
+    readAsDataUrl: vi.fn(async () => 'data:image/jpeg;base64,x'),
   };
   const notify: PluginContextServices['notify'] = {
     scheduleFor: vi.fn(async () => 'ntf-1'),
@@ -98,6 +99,17 @@ describe('createPluginContext permission gating', () => {
     expect(() =>
       ctx.files.prepareAttachment({ uri: 'file:///x.png' }),
     ).toThrow(/files\.write/);
+    expect(() =>
+      ctx.files.readAsDataUrl({
+        id: 'att-1',
+        kind: 'image',
+        mime: 'image/png',
+        size: 1,
+        localPath: '/x.png',
+        hash: 'h',
+        createdAt: 1,
+      }),
+    ).toThrow(/files\.read/);
     expect(() => ctx.notify.schedule({ title: 't' })).toThrow(
       /notify\.schedule/,
     );

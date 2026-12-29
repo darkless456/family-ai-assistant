@@ -17,6 +17,7 @@ import { computeTargetSize } from '../services/files/preprocess';
 import type {
   AttachmentStore,
   FilePickerAdapter,
+  FileReaderAdapter,
   ImageCompressorAdapter,
   FileHasherAdapter,
   FileStorerAdapter,
@@ -196,6 +197,19 @@ const hasher: FileHasherAdapter = {
   },
 };
 
+const reader: FileReaderAdapter = {
+  async readAsBase64(uri) {
+    // Sandbox: plugins hand back StoredAttachment records, but the host
+    // only ever serves files it copied into its private attachments/
+    // tree (see `storer` below) — never picker cache files or paths a
+    // plugin fabricated. Stored files always live under attachments/<kind>/.
+    if (!uri.includes('/attachments/') || uri.includes('..')) {
+      throw new Error(`Refusing to read outside private attachments: ${uri}`);
+    }
+    return new File(uri).base64();
+  },
+};
+
 function basenameOf(uri: string): string {
   const clean = uri.split('?')[0].split('#')[0];
   const lastSlash = clean.lastIndexOf('/');
@@ -222,6 +236,7 @@ export function createFileServiceDeps(db: SqlDatabaseAdapter): FileServiceDeps {
     compressor,
     hasher,
     storer,
+    reader,
     store: new SqlAttachmentStore(db),
   };
 }

@@ -6,14 +6,16 @@ import type {
   ModelInfo,
   PluginContext,
   RefreshModelsOptions,
+  StoredAttachment,
 } from '@family-ai/plugin-sdk';
 
 import {
-  buildHistory,
+  buildHistoryWithAttachments,
   cleanGeneratedTitle,
   createId,
   isProfileAvailable,
   makeTitle,
+  MAX_ATTACHMENTS_PER_MESSAGE,
   mergeSettings,
   normalizeErrorMessage,
   resetMessageForRetry,
@@ -43,6 +45,8 @@ export interface UseAiChatResult {
   selection: SelectionState;
   /** Unsent composer text, persisted across restarts until sent. */
   draftText: string;
+  /** Unsent composer images (metadata refs), persisted like the draft. */
+  draftAttachments: StoredAttachment[];
   sending: boolean;
   notice: string | null;
   needsReselect: boolean;
@@ -54,11 +58,17 @@ export interface UseAiChatResult {
   updateSettings: (patch: Partial<AiChatSettings>) => void;
   updateSelection: (patch: Partial<SelectionState>) => void;
   updateDraftText: (text: string) => void;
+  /** Pick images from the library into the composer draft (capped). */
+  pickImages: () => Promise<void>;
+  removeDraftAttachment: (attachmentId: string) => void;
   selectSession: (sessionId: string) => Promise<void>;
   newSession: () => void;
   deleteSession: (sessionId: string) => Promise<void>;
   clearAllSessions: () => Promise<void>;
-  send: (text: string) => Promise<boolean>;
+  send: (
+    text: string,
+    attachments?: readonly StoredAttachment[],
+  ) => Promise<boolean>;
   stop: () => void;
   retry: (messageId: string) => Promise<boolean>;
   clearNotice: () => void;
@@ -108,6 +118,9 @@ export function useAiChat(ctx: PluginContext | null): UseAiChatResult {
   const [profiles, setProfiles] = useState<GatewayProfile[]>([]);
   const [profilesLoaded, setProfilesLoaded] = useState(false);
   const [draftText, setDraftText] = useState('');
+  const [draftAttachments, setDraftAttachments] = useState<
+    StoredAttachment[]
+  >([]);
   const [sending, setSending] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [needsReselect, setNeedsReselect] = useState(false);
@@ -120,6 +133,8 @@ export function useAiChat(ctx: PluginContext | null): UseAiChatResult {
   // Serializes draft saves so rapid keystrokes cannot land out of
   // order and resurrect older text on restart.
   const draftSaveRef = useRef<Promise<void>>(Promise.resolve());
+  const draftAttachmentsRef = useRef<StoredAttachment[]>([]);
+  const draftAttachmentsSaveRef = useRef<Promise<void>>(Promise.resolve());
 
   const permissionDenied = ctx ? !ctx.hasPermission('ai.use') : false;
   const activeSession =
@@ -158,6 +173,11 @@ export function useAiChat(ctx: PluginContext | null): UseAiChatResult {
       setSettings(loadedSettings);
 
       setDraftText(await storage.loadDraftText());
+      if (cancelled) return;
+
+      const loadedAttachments = await storage.loadDraftAttachments();
+      draftAttachmentsRef.current = loadedAttachments;
+      setDraftAttachments(loadedAttachments);
       if (cancelled) return;
 
       const index = await storage.loadSessionIndex();
@@ -289,6 +309,63 @@ export function useAiChat(ctx: PluginContext | null): UseAiChatResult {
   const updateDraftText = (text: string): void => {
     setDraftText(text);
     persistDraftText(text);
+  };
+
+  const persistDraftAttachments = (next: StoredAttachment[]): void => {
+    draftAttachmentsRef.current = next;
+    setDraftAttachments(next);
+    if (!storage) {
+      return;
+    }
+    draftAttachmentsSaveRef.current = draftAttachmentsSaveRef.current
+      .then(() => storage.saveDraftAttachments(next))
+      .catch(() => undefined);
+  };
+
+  const removeDraftAttachment = (attachmentId: string): void => {
+    persistDraftAttachments(
+      draftAttachmentsRef.current.filter(
+        (attachment) => attachment.id !== attachmentId,
+      ),
+    );
+  };
+
+  /**
+   * Pick images via the host file service into the composer draft:
+   * each pick is compressed/deduped/stored by `prepareAttachment`
+   * first, so the draft only ever holds private-store refs. Capped at
+   * MAX_ATTACHMENTS_PER_MESSAGE and deduped by attachment id.
+   */
+  const pickImages = async (): Promise<void> => {
+    if (!ctx || !storage || sendingRef.current) {
+      return;
+    }
+    try {
+      const picked = await ctx.files.pickImages();
+      if (picked.length === 0) {
+        return;
+      }
+      const prepared: StoredAttachment[] = [];
+      for (const file of picked) {
+        prepared.push(await ctx.files.prepareAttachment(file));
+      }
+      const merged = [...draftAttachmentsRef.current];
+      for (const attachment of prepared) {
+        if (!merged.some((existing) => existing.id === attachment.id)) {
+          merged.push(attachment);
+        }
+      }
+      if (merged.length > MAX_ATTACHMENTS_PER_MESSAGE) {
+        setNotice(
+          `每条消息最多发送 ${MAX_ATTACHMENTS_PER_MESSAGE} 张图片`,
+        );
+      }
+      persistDraftAttachments(
+        merged.slice(0, MAX_ATTACHMENTS_PER_MESSAGE),
+      );
+    } catch (error) {
+      setNotice(normalizeErrorMessage(error));
+    }
   };
 
   const updateSettings = (patch: Partial<AiChatSettings>): void => {
@@ -565,14 +642,21 @@ export function useAiChat(ctx: PluginContext | null): UseAiChatResult {
     return true;
   };
 
-  const send = async (text: string): Promise<boolean> => {
+  const send = async (
+    text: string,
+    attachments?: readonly StoredAttachment[],
+  ): Promise<boolean> => {
     if (!ctx || !storage || sendingRef.current) {
       return false;
     }
     const trimmed = text.trim();
-    if (!trimmed) {
+    const images = (attachments ?? [])
+      .filter((attachment) => attachment.kind === 'image')
+      .slice(0, MAX_ATTACHMENTS_PER_MESSAGE);
+    if (!trimmed && images.length === 0) {
       return false;
     }
+    const { files } = ctx;
     if (!validateSelection()) {
       return false;
     }
@@ -599,7 +683,11 @@ export function useAiChat(ctx: PluginContext | null): UseAiChatResult {
     const isFirstExchange = !hasUser && session.title === DEFAULT_TITLE;
     session = {
       ...session,
-      title: isFirstExchange ? makeTitle(trimmed) : session.title,
+      title: isFirstExchange
+        ? trimmed
+          ? makeTitle(trimmed)
+          : '图片对话'
+        : session.title,
       updatedAt: now,
     };
     setSessions(await storage.upsertSession(session));
@@ -609,6 +697,7 @@ export function useAiChat(ctx: PluginContext | null): UseAiChatResult {
       sessionId: session.id,
       role: 'user',
       text: trimmed,
+      ...(images.length > 0 ? { attachments: [...images] } : {}),
       status: 'done',
       createdAt: now,
     };
@@ -629,9 +718,15 @@ export function useAiChat(ctx: PluginContext | null): UseAiChatResult {
     // draft — drop the stored copy here (the composer itself clears
     // when send() resolves). Persisting the clear now means a kill
     // mid-stream cannot resurrect already-sent text on next launch.
+    // Same for the draft images just attached to the user message.
     persistDraftText('');
+    persistDraftAttachments([]);
 
-    const history = buildHistory(working, settings.systemPrompt);
+    const history = await buildHistoryWithAttachments(
+      working,
+      settings.systemPrompt,
+      (attachment) => files.readAsDataUrl(attachment),
+    );
     const final = await runStream(
       session,
       working,
@@ -644,7 +739,7 @@ export function useAiChat(ctx: PluginContext | null): UseAiChatResult {
         (message) => message.id === assistantMessage.id,
       );
       if (assistant?.status === 'done' && assistant.text.trim() !== '') {
-        generateAiTitle(session, trimmed, assistant.text);
+        generateAiTitle(session, trimmed || '[图片]', assistant.text);
       }
     }
     return true;
@@ -689,9 +784,11 @@ export function useAiChat(ctx: PluginContext | null): UseAiChatResult {
     setMessages(reset);
     await storage.saveMessages(requestSession.id, reset);
 
-    const history = buildHistory(
+    const { files } = ctx;
+    const history = await buildHistoryWithAttachments(
       reset.slice(0, userIndex + 1),
       settings.systemPrompt,
+      (attachment) => files.readAsDataUrl(attachment),
     );
     const final = await runStream(
       requestSession,
@@ -708,7 +805,11 @@ export function useAiChat(ctx: PluginContext | null): UseAiChatResult {
         assistant.text.trim() !== '' &&
         firstUser
       ) {
-        generateAiTitle(requestSession, firstUser.text, assistant.text);
+        generateAiTitle(
+          requestSession,
+          firstUser.text || '[图片]',
+          assistant.text,
+        );
       }
     }
     return true;
@@ -730,6 +831,7 @@ export function useAiChat(ctx: PluginContext | null): UseAiChatResult {
     messages,
     selection,
     draftText,
+    draftAttachments,
     sending,
     notice,
     needsReselect,
@@ -738,6 +840,8 @@ export function useAiChat(ctx: PluginContext | null): UseAiChatResult {
     updateSettings,
     updateSelection,
     updateDraftText,
+    pickImages,
+    removeDraftAttachment,
     selectSession,
     newSession,
     deleteSession,

@@ -1,6 +1,8 @@
 import type {
   ChatMessageInput,
+  ContentPart,
   GatewayProfile,
+  StoredAttachment,
   ThinkingLevel,
 } from '@family-ai/plugin-sdk';
 
@@ -54,6 +56,50 @@ export const NO_PROFILE_GUIDANCE =
 /** History window (design §8). */
 export const HISTORY_MAX_MESSAGES = 20;
 export const HISTORY_MAX_CHARS = 24_000;
+
+/** Per-message image cap: bounds request size and vision-token cost. */
+export const MAX_ATTACHMENTS_PER_MESSAGE = 4;
+
+/** Local display URI for a stored attachment (thumb, else file URI). */
+export function attachmentUri(attachment: StoredAttachment): string {
+  return attachment.thumbUri ?? attachment.uri ?? attachment.localPath;
+}
+
+/** Image attachments of a message, capped (other kinds never render/send yet). */
+export function messageImages(
+  message: ChatStoredMessage,
+): StoredAttachment[] {
+  return (message.attachments ?? [])
+    .filter((attachment) => attachment.kind === 'image')
+    .slice(0, MAX_ATTACHMENTS_PER_MESSAGE);
+}
+
+/** `[图片]` / `[图片 ×3]` placeholder used when bytes are not sent. */
+export function imagePlaceholder(count: number): string {
+  return count > 1 ? `[图片 ×${count}]` : '[图片]';
+}
+
+/**
+ * Insert text at a composer selection (emoji taps), replacing the
+ * selected range. Out-of-range selections clamp to the text bounds.
+ * Returns the new text and the cursor position after the insertion.
+ */
+export function insertAtSelection(
+  text: string,
+  insert: string,
+  selectionStart: number,
+  selectionEnd: number,
+): { text: string; cursor: number } {
+  const start = Math.min(
+    Math.max(0, Math.floor(selectionStart)),
+    text.length,
+  );
+  const end = Math.min(Math.max(start, Math.floor(selectionEnd)), text.length);
+  return {
+    text: text.slice(0, start) + insert + text.slice(end),
+    cursor: start + insert.length,
+  };
+}
 
 /**
  * Auto-retry budget for a single assistant reply (the overseas gateway
@@ -311,19 +357,15 @@ export function cleanGeneratedTitle(raw: string): string | null {
 }
 
 function messageChars(message: ChatStoredMessage): number {
-  return message.text.length;
+  // Count text (+ a placeholder allowance for images), never file bytes:
+  // the char window guards context size, and data URLs are resolved later.
+  return message.text.length + messageImages(message).length * 8;
 }
 
-/**
- * Build the chat history sent to the gateway (design §8): optional system
- * prompt first, then the tail of user messages and `done` assistant
- * messages within the count/char windows. Reasoning and failed/aborted/
- * streaming assistant messages never enter history.
- */
-export function buildHistory(
+/** Tail selection shared by both history builders (see buildHistory). */
+function selectHistoryMessages(
   messages: readonly ChatStoredMessage[],
-  systemPrompt?: string,
-): ChatMessageInput[] {
+): ChatStoredMessage[] {
   const eligible = messages.filter(
     (message) =>
       message.role === 'user' ||
@@ -346,13 +388,95 @@ export function buildHistory(
     selected.unshift(message);
     chars += len;
   }
+  return selected;
+}
+
+/** Text sent for a message when its image bytes are not included. */
+function placeholderText(message: ChatStoredMessage): string {
+  const images = messageImages(message);
+  if (images.length === 0) {
+    return message.text;
+  }
+  const placeholder = imagePlaceholder(images.length);
+  return message.text ? `${message.text}\n${placeholder}` : placeholder;
+}
+
+/**
+ * Build the chat history sent to the gateway (design §8): optional system
+ * prompt first, then the tail of user messages and `done` assistant
+ * messages within the count/char windows. Reasoning and failed/aborted/
+ * streaming assistant messages never enter history. Image attachments
+ * degrade to `[图片]` placeholders here; use
+ * `buildHistoryWithAttachments` to send real image bytes.
+ */
+export function buildHistory(
+  messages: readonly ChatStoredMessage[],
+  systemPrompt?: string,
+): ChatMessageInput[] {
+  const history: ChatMessageInput[] = [];
+  if (systemPrompt && systemPrompt.trim() !== '') {
+    history.push({ role: 'system', content: systemPrompt });
+  }
+  for (const message of selectHistoryMessages(messages)) {
+    history.push({ role: message.role, content: placeholderText(message) });
+  }
+  return history;
+}
+
+/** Resolves one stored attachment to a gateway data URL (host file read). */
+export type AttachmentDataUrlResolver = (
+  attachment: StoredAttachment,
+) => Promise<string>;
+
+/**
+ * Like `buildHistory`, but the most recent selected message carrying
+ * images sends them as real `image_url` content parts (resolved via
+ * the host reader); older image turns degrade to `[图片]` placeholder
+ * text so multi-turn chats don't resend every historical image each
+ * round. Per-image read failures degrade that image to the placeholder
+ * instead of failing the whole send. Messages without images keep
+ * plain-string content, preserving text-only gateway compatibility.
+ */
+export async function buildHistoryWithAttachments(
+  messages: readonly ChatStoredMessage[],
+  systemPrompt?: string,
+  resolveDataUrl?: AttachmentDataUrlResolver,
+): Promise<ChatMessageInput[]> {
+  const selected = selectHistoryMessages(messages);
+  let lastImageIndex = -1;
+  selected.forEach((message, index) => {
+    if (messageImages(message).length > 0) {
+      lastImageIndex = index;
+    }
+  });
 
   const history: ChatMessageInput[] = [];
   if (systemPrompt && systemPrompt.trim() !== '') {
     history.push({ role: 'system', content: systemPrompt });
   }
-  for (const message of selected) {
-    history.push({ role: message.role, content: message.text });
+  for (const [index, message] of selected.entries()) {
+    const images = messageImages(message);
+    if (index !== lastImageIndex || !resolveDataUrl) {
+      history.push({ role: message.role, content: placeholderText(message) });
+      continue;
+    }
+    const parts: ContentPart[] = [];
+    if (message.text) {
+      parts.push({ type: 'text', text: message.text });
+    }
+    for (const attachment of images) {
+      try {
+        const url = await resolveDataUrl(attachment);
+        parts.push({ type: 'image_url', image_url: { url } });
+      } catch {
+        // Deleted/unreadable file: placeholder below covers it.
+      }
+    }
+    if (parts.some((part) => part.type === 'image_url')) {
+      history.push({ role: message.role, content: parts });
+    } else {
+      history.push({ role: message.role, content: placeholderText(message) });
+    }
   }
   return history;
 }

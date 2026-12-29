@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   FlatList,
+  Keyboard,
+  type KeyboardEvent,
   KeyboardAvoidingView,
   Platform,
   StyleSheet,
@@ -43,7 +45,22 @@ export function ChatScreen(props: RouteSlotProps) {
 
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
-  const [attachHint, setAttachHint] = useState<string | null>(null);
+  // Last measured system keyboard height, kept after hide: the `+`
+  // panel adopts it so keyboard↔panel swaps don't resize the list
+  // (WeChat-style inputView swap; see Composer/AttachPanel).
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
+  useEffect(() => {
+    const onShow = (event: KeyboardEvent): void => {
+      if (event.endCoordinates.height > 0) {
+        setKeyboardHeight(event.endCoordinates.height);
+      }
+    };
+    const subscriptions = [
+      Keyboard.addListener('keyboardWillShow', onShow),
+      Keyboard.addListener('keyboardDidShow', onShow),
+    ];
+    return () => subscriptions.forEach((subscription) => subscription.remove());
+  }, []);
   const {
     pressStyle: headerPressStyle,
     pressed: headerPressed,
@@ -147,16 +164,15 @@ export function ChatScreen(props: RouteSlotProps) {
   const title = chat.activeSession?.title ?? '新对话';
   const canSend =
     !chat.permissionDenied &&
-    chat.draftText.trim() !== '' &&
+    (chat.draftText.trim() !== '' || chat.draftAttachments.length > 0) &&
     chat.selection.profileId !== '' &&
     chat.selection.modelId !== '' &&
     !chat.sending;
 
   const handleSend = (): void => {
-    void chat.send(chat.draftText).then((started) => {
+    void chat.send(chat.draftText, chat.draftAttachments).then((started) => {
       if (started) {
         chat.updateDraftText('');
-        setAttachHint(null);
       }
     });
   };
@@ -232,16 +248,6 @@ export function ChatScreen(props: RouteSlotProps) {
           />
         </View>
       ) : null}
-      {attachHint ? (
-        <View style={styles.bannerWrap}>
-          <Banner
-            message={attachHint}
-            onPress={() => setAttachHint(null)}
-            accessibilityLabel="关闭提示"
-          />
-        </View>
-      ) : null}
-
       <KeyboardAvoidingView
         style={styles.keyboardArea}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
@@ -249,6 +255,10 @@ export function ChatScreen(props: RouteSlotProps) {
         <FlatList
           data={invertedMessages}
           inverted
+          // Anchor the newest message (index 0 of the inverted data)
+          // across height changes from keyboard/panel so opening the
+          // `+` panel shifts the list smoothly instead of jumping.
+          maintainVisibleContentPosition={{ minIndexForVisible: 0 }}
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="interactive"
           keyExtractor={(message) => message.id}
@@ -288,7 +298,7 @@ export function ChatScreen(props: RouteSlotProps) {
               message={
                 chat.profilesLoaded && chat.profiles.length === 0
                   ? NO_PROFILE_GUIDANCE
-                  : '在下方输入问题开始对话；点击顶部模型名可以切换模型与思考深度。'
+                  : '在下方输入问题开始对话，也可以发图片让管家帮你看；点击顶部模型名可以切换模型与思考深度。'
               }
             />
           </View>
@@ -313,7 +323,10 @@ export function ChatScreen(props: RouteSlotProps) {
           sending={chat.sending}
           onSend={handleSend}
           onStop={chat.stop}
-          onAttach={() => setAttachHint('附件功能即将推出，敬请期待。')}
+          onAttach={() => void chat.pickImages()}
+          panelHeight={keyboardHeight > 0 ? keyboardHeight : undefined}
+          attachments={chat.draftAttachments}
+          onRemoveAttachment={chat.removeDraftAttachment}
         />
       </View>
       </KeyboardAvoidingView>

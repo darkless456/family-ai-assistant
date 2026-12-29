@@ -6,18 +6,20 @@ import { SettingsScreen } from './components/SettingsScreen';
 import { clearRuntimeCtx, setRuntimeCtx } from './runtime';
 
 /**
- * `ai-chat` plugin manifest (design §3). P0 declares only `ai.use`; the
- * host route assembler passes `ctx` as a prop, and `init` keeps a fallback
- * holder for slots whose assemblers have not landed yet (design §10).
+ * `ai-chat` plugin manifest (design §3). Declares `ai.use` plus the
+ * file permissions image sending needs (`files.read` for picking and
+ * reading prepared attachments, `files.write` for storing them); the
+ * host route assembler passes `ctx` as a prop, and `init` keeps a
+ * fallback holder for slots whose assemblers have not landed yet (§10).
  */
 export const aiChatPlugin: FamilyPlugin = {
   manifest: {
     id: 'ai-chat',
     name: 'AI 聊天',
-    version: '0.1.0',
+    version: '0.2.0',
     sdkRange: '>=0.1.0 <1.0.0',
     icon: 'message-circle',
-    permissions: ['ai.use'],
+    permissions: ['ai.use', 'files.read', 'files.write'],
     slots: {
       route: ChatScreen,
       settings: SettingsScreen,

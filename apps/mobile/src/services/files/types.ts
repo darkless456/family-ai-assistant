@@ -40,6 +40,11 @@ export interface FileHasherAdapter {
   hashFile(uri: string): Promise<string>;
 }
 
+/** Reads a stored private file as base64 (for gateway data URLs). */
+export interface FileReaderAdapter {
+  readAsBase64(uri: string): Promise<string>;
+}
+
 export interface FileStorerAdapter {
   storeFile(
     uri: string,

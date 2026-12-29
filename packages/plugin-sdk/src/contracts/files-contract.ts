@@ -29,4 +29,12 @@ export interface FileServiceContract {
   pickImages(): Promise<SelectedFile[]>;
   pickDocument(): Promise<SelectedFile[]>;
   prepareAttachment(file: SelectedFile): Promise<StoredAttachment>;
+  /**
+   * Reads a previously prepared attachment (app-private storage only)
+   * as a `data:<mime>;base64,…` URL for gateway `image_url`/`file`
+   * content parts. Plugins never read the filesystem directly; the
+   * host owns the files and refuses paths outside its private
+   * attachment store. Rejects when the file is gone or unreadable.
+   */
+  readAsDataUrl(attachment: StoredAttachment): Promise<string>;
 }

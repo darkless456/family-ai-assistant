@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
+  Image,
+  Modal,
   Pressable,
   StyleSheet,
   Text,
@@ -10,7 +12,9 @@ import {
 import { AppIcon, useTheme } from '@family-ai/shared-ui';
 
 import {
+  attachmentUri,
   buildMessageMeta,
+  messageImages,
   shouldRenderMessageBubble,
   shouldShowRetryButton,
 } from '../domain';
@@ -51,6 +55,18 @@ export function MessageBubble({
   const isUser = message.role === 'user';
   const [reasoningExpanded, setReasoningExpanded] = useState(
     message.status === 'streaming',
+  );
+  const [previewUri, setPreviewUri] = useState<string | null>(null);
+  const images = messageImages(message);
+  // Single image at natural aspect (clamped); several as a thumb grid.
+  const singleImage = images.length === 1 ? images[0] : undefined;
+  const singleAspect =
+    singleImage?.width && singleImage?.height && singleImage.height > 0
+      ? singleImage.width / singleImage.height
+      : 4 / 3;
+  const singleImageWidth = 176;
+  const singleImageHeight = Math.round(
+    Math.min(220, Math.max(96, singleImageWidth / singleAspect)),
   );
 
   // Collapse reasoning once generation finishes; user toggles afterwards stick.
@@ -109,6 +125,47 @@ export function MessageBubble({
     text: {
       ...theme.typography.body,
       color: theme.color.text.primary,
+    },
+    textWithImages: {
+      marginTop: theme.spacing.sm,
+    },
+    // Image-only bubbles hug the picture instead of the text padding.
+    bubbleImagesOnly: {
+      padding: theme.spacing.xs,
+    },
+    imagesGrid: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: theme.spacing.xs,
+    },
+    gridImage: {
+      width: 76,
+      height: 76,
+      borderRadius: theme.radius.panel,
+      backgroundColor: theme.color.surface.inset,
+    },
+    singleImage: {
+      width: singleImageWidth,
+      height: singleImageHeight,
+      borderRadius: theme.radius.panel,
+      backgroundColor: theme.color.surface.inset,
+    },
+    previewOverlay: {
+      flex: 1,
+      justifyContent: 'center',
+    },
+    previewScrim: {
+      position: 'absolute',
+      top: 0,
+      left: 0,
+      right: 0,
+      bottom: 0,
+      backgroundColor: theme.color.text.primary,
+      opacity: 0.92,
+    },
+    previewImage: {
+      width: '100%',
+      height: '100%',
     },
     reasoningWrap: {
       marginBottom: theme.spacing.sm,
@@ -222,7 +279,14 @@ export function MessageBubble({
           ]}
         >
           {showBubble ? (
-            <View style={styles.bubble}>
+            <View
+              style={[
+                styles.bubble,
+                images.length > 0 && !message.text
+                  ? styles.bubbleImagesOnly
+                  : undefined,
+              ]}
+            >
           {showReasoning ? (
             <View style={styles.reasoningWrap}>
               <Pressable
@@ -260,8 +324,42 @@ export function MessageBubble({
             </View>
           ) : null}
 
+          {images.length > 0 ? (
+            <View
+              style={singleImage ? undefined : styles.imagesGrid}
+            >
+              {images.map((attachment) => {
+                const uri = attachmentUri(attachment);
+                return (
+                  <Pressable
+                    key={attachment.id}
+                    accessibilityRole="button"
+                    accessibilityLabel="查看图片"
+                    onPress={() => setPreviewUri(uri)}
+                  >
+                    <Image
+                      source={{ uri }}
+                      style={
+                        singleImage ? styles.singleImage : styles.gridImage
+                      }
+                      resizeMode="cover"
+                      accessibilityLabel="消息图片"
+                    />
+                  </Pressable>
+                );
+              })}
+            </View>
+          ) : null}
+
           {message.text ? (
-            <Text style={styles.text}>{message.text}</Text>
+            <Text
+              style={[
+                styles.text,
+                images.length > 0 ? styles.textWithImages : undefined,
+              ]}
+            >
+              {message.text}
+            </Text>
           ) : null}
 
           {message.status === 'streaming' ? (
@@ -307,6 +405,30 @@ export function MessageBubble({
           </Pressable>
         ) : null}
       </View>
+
+      <Modal
+        visible={previewUri !== null}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setPreviewUri(null)}
+      >
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="关闭图片预览"
+          onPress={() => setPreviewUri(null)}
+          style={styles.previewOverlay}
+        >
+          <View style={styles.previewScrim} />
+          {previewUri ? (
+            <Image
+              source={{ uri: previewUri }}
+              style={styles.previewImage}
+              resizeMode="contain"
+              accessibilityLabel="图片预览"
+            />
+          ) : null}
+        </Pressable>
+      </Modal>
     </View>
   );
 }

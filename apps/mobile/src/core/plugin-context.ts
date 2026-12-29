@@ -91,6 +91,10 @@ export function createPluginContext(
       assert('files.write');
       return services.files.prepareAttachment(file);
     },
+    readAsDataUrl: (attachment) => {
+      assert('files.read');
+      return services.files.readAsDataUrl(attachment);
+    },
   };
 
   const notify: NotifyContract = {

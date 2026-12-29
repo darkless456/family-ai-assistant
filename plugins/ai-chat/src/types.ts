@@ -1,5 +1,6 @@
 import type {
   PluginContext,
+  StoredAttachment,
   ThinkingLevel,
 } from '@family-ai/plugin-sdk';
 
@@ -25,12 +26,20 @@ export interface ChatSession {
 
 export type MessageStatus = 'streaming' | 'done' | 'error' | 'aborted';
 
-/** Stored message; P0 keeps text only, attachments arrive in P1 (design §11). */
+/**
+ * Stored message. User messages may carry image attachments as host
+ * `StoredAttachment` metadata refs only (never base64 — the file bytes
+ * stay in the host's private store and are re-read via
+ * `ctx.files.readAsDataUrl` at send time). Absent on text-only
+ * messages so pre-attachment records stay byte-identical.
+ */
 export interface ChatStoredMessage {
   id: string;
   sessionId: string;
   role: 'user' | 'assistant';
   text: string;
+  /** User messages only; omit (never `[]`) when there are none. */
+  attachments?: StoredAttachment[];
   /** Assistant messages only; never sent back as history (design §8). */
   reasoning?: string;
   status: MessageStatus;

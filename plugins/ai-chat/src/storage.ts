@@ -1,4 +1,7 @@
-import type { NamespacedStorage } from '@family-ai/plugin-sdk';
+import type {
+  NamespacedStorage,
+  StoredAttachment,
+} from '@family-ai/plugin-sdk';
 
 import { mergeSettings, upsertSession } from './domain';
 import type {
@@ -9,6 +12,7 @@ import type {
 
 const SETTINGS_KEY = 'v1:settings';
 const DRAFT_KEY = 'v1:draft';
+const DRAFT_ATTACHMENTS_KEY = 'v1:draft-attachments';
 const SESSION_INDEX_KEY = 'v1:sessions:index';
 const SESSION_KEY_PREFIX = 'v1:sessions:';
 const MESSAGES_KEY_SUFFIX = ':messages';
@@ -55,6 +59,37 @@ export class AiChatStorage {
       return;
     }
     await this.storage.set(DRAFT_KEY, text);
+  }
+
+  /**
+   * Unsent composer image attachments (metadata refs only; the files
+   * already live in the host's private store, so refs survive restarts).
+   * Malformed entries are dropped rather than crashing the composer.
+   */
+  async loadDraftAttachments(): Promise<StoredAttachment[]> {
+    const raw = await this.safeGet<StoredAttachment[]>(
+      DRAFT_ATTACHMENTS_KEY,
+    );
+    if (!Array.isArray(raw)) {
+      return [];
+    }
+    return raw.filter(
+      (entry) =>
+        entry !== null &&
+        typeof entry === 'object' &&
+        typeof entry.id === 'string' &&
+        typeof entry.localPath === 'string',
+    );
+  }
+
+  async saveDraftAttachments(
+    attachments: readonly StoredAttachment[],
+  ): Promise<void> {
+    if (attachments.length === 0) {
+      await this.storage.remove(DRAFT_ATTACHMENTS_KEY);
+      return;
+    }
+    await this.storage.set(DRAFT_ATTACHMENTS_KEY, [...attachments]);
   }
 
   async loadSessionIndex(): Promise<ChatSession[]> {

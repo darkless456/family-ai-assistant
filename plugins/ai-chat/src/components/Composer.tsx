@@ -1,14 +1,32 @@
 import { useEffect, useMemo, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import {
+  Image,
+  Keyboard,
+  Pressable,
+  StyleSheet,
+  View,
+} from 'react-native';
 
+import type { StoredAttachment } from '@family-ai/plugin-sdk';
 import {
   AnimatedPressable,
   AppIcon,
   IconButton,
   TextField,
   usePressScale,
+  useReduceMotion,
   useTheme,
 } from '@family-ai/shared-ui';
+import Animated, {
+  Easing,
+  runOnJS,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated';
+
+import { attachmentUri, insertAtSelection } from '../domain';
+import { AttachPanel, DEFAULT_PANEL_HEIGHT } from './AttachPanel';
 
 export interface ComposerProps {
   text: string;
@@ -17,18 +35,33 @@ export interface ComposerProps {
   sending: boolean;
   onSend: () => void;
   onStop: () => void;
-  /** Attachment placeholder; real sending lands in P1 (design §11). */
+  /** Pick images into the draft (host library picker), from the `+` panel. */
   onAttach?: () => void;
+  /**
+   * Height the expanded `+` panel should occupy — the measured
+   * keyboard height. The collapsed panel instead fits its function
+   * row. Falls back to the panel's own default when unmeasured.
+   */
+  panelHeight?: number;
+  /** Draft images shown as a removable thumbnail strip. */
+  attachments?: readonly StoredAttachment[];
+  onRemoveAttachment?: (attachmentId: string) => void;
 }
 
 const MAX_INPUT_HEIGHT = 120;
+const THUMB_SIZE = 56;
 
 /**
  * Floating pill input (reference-style): a raised white capsule
- * hovering over the conversation ground with attach at the left and
- * a circular send/stop action at the right. The pill stays pill
- * shaped for one line and softens to bubble radius once the text
- * wraps multiline; attach/send stay anchored to the bottom edge.
+ * hovering over the conversation ground with a single `+` action at
+ * the left and a circular send/stop action at the right. The pill
+ * stays pill shaped for one line and softens to bubble radius once
+ * the text wraps multiline; actions stay anchored to the bottom edge.
+ * Draft image thumbnails sit in a strip above the pill. Tapping `+`
+ * toggles a WeChat-style panel (AttachPanel: 相册 + emoji grid) that
+ * takes the keyboard's place; tapping the input closes it and brings
+ * the keyboard back, picking images or sending also closes it, and
+ * emoji taps insert at the cursor without closing it.
  */
 export function Composer({
   text,
@@ -38,6 +71,9 @@ export function Composer({
   onSend,
   onStop,
   onAttach,
+  panelHeight,
+  attachments,
+  onRemoveAttachment,
 }: ComposerProps) {
   const theme = useTheme();
   const minHeight = theme.control.minTouchTarget;
@@ -45,6 +81,63 @@ export function Composer({
   // the grown height after the text is cleared programmatically on send,
   // so the box used to stay multi-line tall with only the placeholder in it.
   const [inputHeight, setInputHeight] = useState<number>(minHeight);
+  // Panel stays mounted during its exit animation; height runs on the
+  // shared motion tokens (enter: base/easing.out, exit: quick/
+  // easing.in, reduced motion: instant) like Sheet/FadeRise.
+  const [panelMounted, setPanelMounted] = useState(false);
+  const [emojiExpanded, setEmojiExpanded] = useState(false);
+  const reduceMotion = useReduceMotion();
+  const panelHeightValue = useSharedValue(0);
+  // Adaptive panel height: collapsed fits just the function row
+  // (panel padding + 56 tile + gap + caption line, per AttachPanel
+  // layout); expanded takes the measured keyboard height.
+  const collapsedPanelHeight =
+    theme.spacing.md * 2 +
+    56 +
+    theme.spacing.xs +
+    theme.typography.caption.lineHeight;
+  const panelTargetHeight =
+    (emojiExpanded
+      ? (panelHeight ?? DEFAULT_PANEL_HEIGHT)
+      : collapsedPanelHeight) + theme.spacing.sm;
+  // Reopening the panel always starts with emoji collapsed.
+  useEffect(() => {
+    if (!panelMounted) {
+      setEmojiExpanded(false);
+    }
+  }, [panelMounted]);
+  useEffect(() => {
+    if (!panelMounted) {
+      return;
+    }
+    panelHeightValue.value = withTiming(panelTargetHeight, {
+      duration: reduceMotion ? 0 : theme.motion.duration.base,
+      easing: Easing.bezier(...theme.motion.easing.out),
+    });
+  }, [panelMounted, panelTargetHeight, reduceMotion, panelHeightValue, theme]);
+  const panelAnimatedStyle = useAnimatedStyle(
+    () => ({ height: panelHeightValue.value }),
+    [panelHeightValue],
+  );
+  const closePanel = (): void => {
+    if (!panelMounted) {
+      return;
+    }
+    panelHeightValue.value = withTiming(
+      0,
+      {
+        duration: reduceMotion ? 0 : theme.motion.duration.quick,
+        easing: Easing.bezier(...theme.motion.easing.in),
+      },
+      (finished) => {
+        if (finished) {
+          runOnJS(setPanelMounted)(false);
+        }
+      },
+    );
+  };
+  // Controlled cursor so emoji taps insert at the caret, not just append.
+  const [selection, setSelection] = useState({ start: 0, end: 0 });
   // One shared press scale for whichever circular action is mounted
   // (send while idle, stop while streaming).
   const {
@@ -57,8 +150,45 @@ export function Composer({
   useEffect(() => {
     if (text === '') {
       setInputHeight(minHeight);
+      setSelection({ start: 0, end: 0 });
     }
   }, [text, minHeight]);
+
+  const togglePanel = (): void => {
+    if (sending) {
+      return;
+    }
+    if (!panelMounted) {
+      // Panel takes the keyboard's place above the composer; tapping
+      // the input (onFocus below) swaps back to the keyboard. Height
+      // animates to the target in the effect above.
+      Keyboard.dismiss();
+      setPanelMounted(true);
+    } else {
+      closePanel();
+    }
+  };
+
+  const insertEmoji = (emoji: string): void => {
+    const result = insertAtSelection(
+      text,
+      emoji,
+      selection.start,
+      selection.end,
+    );
+    onChangeText(result.text);
+    setSelection({ start: result.cursor, end: result.cursor });
+  };
+
+  const handleSend = (): void => {
+    closePanel();
+    onSend();
+  };
+
+  const handleAttach = (): void => {
+    closePanel();
+    onAttach?.();
+  };
 
   const styles = useMemo(
     () =>
@@ -104,87 +234,173 @@ export function Composer({
         sendButtonDisabled: { backgroundColor: theme.color.surface.inset },
         stopButton: { backgroundColor: theme.color.danger.primary },
         actionPressed: { opacity: 0.85 },
+        // Height-animated panel host: clips the panel while its
+        // height runs 0↔target so the list moves with it smoothly.
+        panelWrap: {
+          overflow: 'hidden',
+        },
+        attachmentStrip: {
+          flexDirection: 'row',
+          flexWrap: 'wrap',
+          gap: theme.spacing.sm,
+          marginHorizontal: theme.spacing.md,
+          marginBottom: theme.spacing.sm,
+        },
+        thumbWrap: {
+          width: THUMB_SIZE,
+          height: THUMB_SIZE,
+        },
+        thumb: {
+          width: THUMB_SIZE,
+          height: THUMB_SIZE,
+          borderRadius: theme.radius.panel,
+          backgroundColor: theme.color.surface.inset,
+          borderWidth: 1,
+          borderColor: theme.color.border.subtle,
+        },
+        thumbRemove: {
+          position: 'absolute',
+          top: -theme.spacing.xs,
+          right: -theme.spacing.xs,
+          width: 20,
+          height: 20,
+          borderRadius: theme.radius.pill,
+          alignItems: 'center',
+          justifyContent: 'center',
+          backgroundColor: theme.color.text.primary,
+        },
       }),
     [theme, inputHeight, minHeight],
   );
 
   return (
-    <View style={styles.container}>
-      <IconButton
-        accessibilityLabel="添加附件（即将推出）"
-        onPress={onAttach}
-        icon={
-          <AppIcon name="plus" color={theme.color.text.secondary} />
-        }
-      />
-      <TextField
-        value={text}
-        onChangeText={onChangeText}
-        placeholder="问问管家…"
-        multiline
-        editable={!sending}
-        onContentSizeChange={(event) => {
-          if (text === '') {
-            setInputHeight(minHeight);
-            return;
+    <View>
+      {attachments && attachments.length > 0 ? (
+        <View style={styles.attachmentStrip}>
+          {attachments.map((attachment) => (
+            <View key={attachment.id} style={styles.thumbWrap}>
+              <Image
+                source={{ uri: attachmentUri(attachment) }}
+                style={styles.thumb}
+                accessibilityLabel="已选图片"
+              />
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="移除图片"
+                hitSlop={theme.spacing.xs}
+                onPress={() => onRemoveAttachment?.(attachment.id)}
+                style={styles.thumbRemove}
+              >
+                <AppIcon
+                  name="x"
+                  size={12}
+                  color={theme.color.surface.primary}
+                />
+              </Pressable>
+            </View>
+          ))}
+        </View>
+      ) : null}
+      {panelMounted ? (
+        <Animated.View style={[styles.panelWrap, panelAnimatedStyle]}>
+          <AttachPanel
+            emojiExpanded={emojiExpanded}
+            onToggleEmoji={() => setEmojiExpanded((open) => !open)}
+            onPickImages={handleAttach}
+            onInsertEmoji={insertEmoji}
+          />
+        </Animated.View>
+      ) : null}
+      <View style={styles.container}>
+        <IconButton
+          accessibilityLabel="更多功能"
+          disabled={sending}
+          onPress={togglePanel}
+          icon={
+            <AppIcon
+              name="plus"
+              color={
+                panelMounted
+                  ? theme.color.accent.ink
+                  : theme.color.text.secondary
+              }
+            />
           }
-          // contentSize.height includes the vertical padding, so it can
-          // drive the box height directly (clamped to the composer range).
-          const next = Math.min(
-            MAX_INPUT_HEIGHT,
-            Math.max(minHeight, event.nativeEvent.contentSize.height),
-          );
-          setInputHeight(next);
-        }}
-        style={styles.input}
-      />
-      {sending ? (
-        <AnimatedPressable
-          accessibilityRole="button"
-          accessibilityLabel="停止生成"
-          onPress={onStop}
-          onPressIn={actionPressIn}
-          onPressOut={actionPressOut}
-          style={[
-            styles.actionButton,
-            styles.stopButton,
-            actionPressed && styles.actionPressed,
-            actionPressStyle,
-          ]}
-        >
-          <AppIcon
-            name="x"
-            size={20}
-            color={theme.color.danger.onDanger}
-          />
-        </AnimatedPressable>
-      ) : (
-        <AnimatedPressable
-          accessibilityRole="button"
-          accessibilityLabel="发送"
-          accessibilityState={{ disabled: !canSend }}
-          disabled={!canSend}
-          onPress={onSend}
-          onPressIn={actionPressIn}
-          onPressOut={actionPressOut}
-          style={[
-            styles.actionButton,
-            canSend ? styles.sendButton : styles.sendButtonDisabled,
-            actionPressed && canSend && styles.actionPressed,
-            actionPressStyle,
-          ]}
-        >
-          <AppIcon
-            name="arrow-up"
-            size={22}
-            color={
-              canSend
-                ? theme.color.accent.onAccent
-                : theme.color.text.tertiary
+        />
+        <TextField
+          value={text}
+          onChangeText={onChangeText}
+          placeholder="问问管家…"
+          multiline
+          editable={!sending}
+          onFocus={closePanel}
+          selection={selection}
+          onSelectionChange={(event) =>
+            setSelection(event.nativeEvent.selection)
+          }
+          onContentSizeChange={(event) => {
+            if (text === '') {
+              setInputHeight(minHeight);
+              return;
             }
-          />
-        </AnimatedPressable>
-      )}
+            // contentSize.height includes the vertical padding, so it can
+            // drive the box height directly (clamped to the composer range).
+            const next = Math.min(
+              MAX_INPUT_HEIGHT,
+              Math.max(minHeight, event.nativeEvent.contentSize.height),
+            );
+            setInputHeight(next);
+          }}
+          style={styles.input}
+        />
+        {sending ? (
+          <AnimatedPressable
+            accessibilityRole="button"
+            accessibilityLabel="停止生成"
+            onPress={onStop}
+            onPressIn={actionPressIn}
+            onPressOut={actionPressOut}
+            style={[
+              styles.actionButton,
+              styles.stopButton,
+              actionPressed && styles.actionPressed,
+              actionPressStyle,
+            ]}
+          >
+            <AppIcon
+              name="x"
+              size={20}
+              color={theme.color.danger.onDanger}
+            />
+          </AnimatedPressable>
+        ) : (
+          <AnimatedPressable
+            accessibilityRole="button"
+            accessibilityLabel="发送"
+            accessibilityState={{ disabled: !canSend }}
+            disabled={!canSend}
+            onPress={handleSend}
+            onPressIn={actionPressIn}
+            onPressOut={actionPressOut}
+            style={[
+              styles.actionButton,
+              canSend ? styles.sendButton : styles.sendButtonDisabled,
+              actionPressed && canSend && styles.actionPressed,
+              actionPressStyle,
+            ]}
+          >
+            <AppIcon
+              name="arrow-up"
+              size={22}
+              color={
+                canSend
+                  ? theme.color.accent.onAccent
+                  : theme.color.text.tertiary
+              }
+            />
+          </AnimatedPressable>
+        )}
+      </View>
     </View>
   );
 }

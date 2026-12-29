@@ -9,6 +9,7 @@ import {
   AttachmentStore,
   FileHasherAdapter,
   FilePickerAdapter,
+  FileReaderAdapter,
   FileServiceContract,
   FileServiceError,
   FileStorerAdapter,
@@ -23,6 +24,8 @@ export interface FileServiceDeps {
   hasher: FileHasherAdapter;
   storer: FileStorerAdapter;
   store: AttachmentStore;
+  /** Optional: without it, `readAsDataUrl` rejects (see pickers). */
+  reader?: FileReaderAdapter;
   maxFileSizeBytes?: number;
   now?: () => number;
 }
@@ -115,6 +118,19 @@ export class FileService implements FileServiceContract {
     };
     await this.deps.store.save(attachment);
     return attachment;
+  }
+
+  async readAsDataUrl(attachment: StoredAttachment): Promise<string> {
+    const reader = this.deps.reader;
+    if (!reader) {
+      throw new FileServiceError('File reader adapter is not configured');
+    }
+    const uri = attachment.localPath ?? attachment.uri;
+    if (!uri) {
+      throw new FileServiceError('Attachment has no readable file');
+    }
+    const base64 = await reader.readAsBase64(uri);
+    return `data:${attachment.mime};base64,${base64}`;
   }
 
   private requirePickers(): FilePickerAdapter {
