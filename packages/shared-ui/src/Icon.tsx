@@ -9,13 +9,18 @@ import {
   ChevronLeft,
   ChevronRight,
   ChevronUp,
+  CircleUserRound,
+  House,
+  LayoutGrid,
   Menu,
   MessageCircle,
   Plus,
   RotateCcw,
   Settings,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
+  UsersRound,
   X,
 } from 'lucide-react-native';
 
@@ -37,6 +42,11 @@ const ICONS = {
   'trash-2': Trash2,
   'message-circle': MessageCircle,
   sparkles: Sparkles,
+  house: House,
+  'circle-user-round': CircleUserRound,
+  'sliders-horizontal': SlidersHorizontal,
+  'users-round': UsersRound,
+  'layout-grid': LayoutGrid,
 } as const;
 
 export type AppIconName = keyof typeof ICONS;

@@ -57,6 +57,19 @@ export interface RouteSlotProps {
   ctx?: PluginContext;
   /** Host back navigation; a route page owns its header (see App.tsx assembler). */
   onBack?: () => void;
+  /**
+   * True when the host mounts this route as a bottom-tab page: the
+   * host shell owns the bottom chrome and its safe-area inset, so
+   * the page must not apply the bottom inset itself.
+   */
+  embedded?: boolean;
+  /**
+   * Host-measured bottom spacing (dp) the embedded page must reserve
+   * below its bottom content for the shell's overlay tab bar, whose
+   * height only the host knows. 0/absent when not embedded or when
+   * the bar is hidden (keyboard up).
+   */
+  bottomContentInset?: number;
 }
 
 export interface HomeCardSlotProps {

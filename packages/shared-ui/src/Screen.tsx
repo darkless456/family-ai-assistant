@@ -52,6 +52,13 @@ export interface ScreenProps {
    * ground always bleeds edge-to-edge; only content is inset.
    */
   ground?: 'canvas' | 'gradient';
+  /**
+   * Apply the bottom safe-area inset to content (default true).
+   * Pages embedded in a host shell that owns the bottom chrome
+   * (bottom tab bar) pass false so the inset is applied once, by
+   * the shell, instead of leaving a blank band above the bar.
+   */
+  bottomInset?: boolean;
   style?: StyleProp<ViewStyle>;
 }
 
@@ -78,6 +85,7 @@ export function Screen({
   children,
   header,
   ground = 'canvas',
+  bottomInset = true,
   style,
 }: ScreenProps) {
   const theme = useTheme();
@@ -95,12 +103,12 @@ export function Screen({
         content: {
           flex: 1,
           paddingTop: insets.top,
-          paddingBottom: insets.bottom,
+          paddingBottom: bottomInset ? insets.bottom : 0,
           paddingLeft: insets.left,
           paddingRight: insets.right,
         },
       }),
-    [theme, insets],
+    [theme, insets, bottomInset],
   );
 
   return (

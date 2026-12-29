@@ -1,0 +1,199 @@
+import { useMemo } from 'react';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
+
+import {
+  APP_ICON_NAMES,
+  AppBar,
+  AppIcon,
+  type AppIconName,
+  Card,
+  IconWell,
+  ListRow,
+  Screen,
+  Section,
+  useTheme,
+} from '@family-ai/shared-ui';
+
+import type { HostBootstrap } from './bootstrap';
+
+export interface ProfileScreenProps {
+  host: HostBootstrap;
+  gatewayCount: number | null;
+  /** Extra bottom padding reserving room for the overlay tab bar. */
+  bottomContentInset: number;
+  onOpenPluginSettings: (pluginId: string) => void;
+  onOpenGallery: () => void;
+}
+
+/**
+ * Host "我的" tab (profile + host settings): account placeholder until
+ * the account system lands, then family management and the host-side
+ * settings aggregated from plugin `settings` slots. Flat canvas ground
+ * per the settings-page convention; every row is a real capability or
+ * an honest current-state readout — no fake entries.
+ */
+export function ProfileScreen({
+  host,
+  gatewayCount,
+  bottomContentInset,
+  onOpenPluginSettings,
+  onOpenGallery,
+}: ProfileScreenProps) {
+  const theme = useTheme();
+
+  const styles = useMemo(
+    () =>
+      StyleSheet.create({
+        content: {
+          padding: theme.spacing.lg,
+          paddingBottom: theme.spacing.lg + bottomContentInset,
+          gap: theme.spacing.lg,
+        },
+        accountRow: {
+          flexDirection: 'row',
+          alignItems: 'center',
+          gap: theme.spacing.md,
+        },
+        avatar: {
+          width: 56,
+          height: 56,
+          borderRadius: theme.radius.pill,
+          backgroundColor: theme.color.accent.wash,
+          alignItems: 'center',
+          justifyContent: 'center',
+        },
+        accountTexts: { flex: 1 },
+        accountTitle: {
+          ...theme.typography.heading,
+        },
+        accountSubtitle: {
+          ...theme.typography.caption,
+          marginTop: theme.spacing.xs,
+        },
+        rows: {
+          gap: theme.spacing.xs,
+        },
+      }),
+    [theme, bottomContentInset],
+  );
+
+  const plugins = host.registry.listPlugins();
+  const enabledCount = host.registry.listEnabledIds().length;
+  const settingsPlugins = plugins.filter(
+    (plugin) => host.registry.getSlotComponent(plugin.manifest.id, 'settings'),
+  );
+  const gatewaySubtitle =
+    gatewayCount === null
+      ? '正在读取网关配置…'
+      : gatewayCount > 0
+        ? `已配置 ${gatewayCount} 个 AI 网关`
+        : '尚未配置 AI 网关';
+
+  const pluginWell = (manifestIcon: string | undefined) => {
+    const iconName: AppIconName =
+      manifestIcon && (APP_ICON_NAMES as string[]).includes(manifestIcon)
+        ? (manifestIcon as AppIconName)
+        : 'sparkles';
+    const isChat = iconName === 'message-circle';
+    return (
+      <IconWell
+        backgroundColor={
+          isChat ? theme.color.voice.wash : theme.color.accent.wash
+        }
+      >
+        <AppIcon
+          name={iconName}
+          size={20}
+          color={isChat ? theme.color.voice.primary : theme.color.accent.ink}
+        />
+      </IconWell>
+    );
+  };
+
+  const neutralWell = (icon: AppIconName) => (
+    <IconWell backgroundColor={theme.color.surface.inset}>
+      <AppIcon name={icon} size={20} color={theme.color.text.secondary} />
+    </IconWell>
+  );
+
+  return (
+    <Screen
+      bottomInset={false}
+      header={<AppBar title="我的" />}
+    >
+      <ScrollView contentContainerStyle={styles.content}>
+        <Card>
+          <View style={styles.accountRow}>
+            <View style={styles.avatar}>
+              <AppIcon
+                name="circle-user-round"
+                size={28}
+                color={theme.color.accent.ink}
+              />
+            </View>
+            <View style={styles.accountTexts}>
+              <Text style={styles.accountTitle}>本机成员</Text>
+              <Text style={styles.accountSubtitle}>
+                未登录 · 账号系统即将推出
+              </Text>
+            </View>
+          </View>
+        </Card>
+
+        <Section card title="家庭管理">
+          <View style={styles.rows}>
+            <ListRow
+              title="家庭成员"
+              subtitle="单成员模式 · 多成员即将推出"
+              leading={neutralWell('users-round')}
+            />
+            <ListRow
+              title="插件管理"
+              subtitle={`共 ${plugins.length} 个插件 · 已启用 ${enabledCount} 个`}
+              leading={neutralWell('layout-grid')}
+            />
+          </View>
+        </Section>
+
+        <Section card title="管家设置">
+          <View style={styles.rows}>
+            <ListRow
+              title="AI 网关"
+              subtitle={gatewaySubtitle}
+              leading={
+                <IconWell backgroundColor={theme.color.accent.wash}>
+                  <AppIcon
+                    name="sliders-horizontal"
+                    size={20}
+                    color={theme.color.accent.ink}
+                  />
+                </IconWell>
+              }
+            />
+            {settingsPlugins.map((plugin) => (
+              <ListRow
+                key={plugin.manifest.id}
+                title={`${plugin.manifest.name}设置`}
+                subtitle="插件设置"
+                accessibilityLabel={`打开${plugin.manifest.name}设置`}
+                leading={pluginWell(plugin.manifest.icon)}
+                onPress={() => onOpenPluginSettings(plugin.manifest.id)}
+              />
+            ))}
+          </View>
+        </Section>
+
+        {__DEV__ ? (
+          <Section card title="开发">
+            <ListRow
+              title="组件展厅（开发）"
+              subtitle="仅开发环境可见"
+              leading={neutralWell('menu')}
+              onPress={onOpenGallery}
+            />
+          </Section>
+        ) : null}
+      </ScrollView>
+    </Screen>
+  );
+}

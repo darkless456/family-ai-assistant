@@ -162,6 +162,7 @@ export function ChatScreen(props: RouteSlotProps) {
   return (
     <Screen
       ground="gradient"
+      bottomInset={!props.embedded}
       header={
         <View style={styles.header}>
           {props.onBack ? (
@@ -278,15 +279,25 @@ export function ChatScreen(props: RouteSlotProps) {
         }
       />
 
-      <Composer
-        text={composerText}
-        onChangeText={setComposerText}
-        canSend={canSend}
-        sending={chat.sending}
-        onSend={handleSend}
-        onStop={chat.stop}
-        onAttach={() => setAttachHint('附件功能即将推出，敬请期待。')}
+      {/* Embedded in the host tab shell, reserve the overlay tab
+          bar's height below the composer (host-measured, dp). */}
+      <View
+        style={
+          props.embedded && props.bottomContentInset
+            ? { paddingBottom: props.bottomContentInset }
+            : undefined
+        }
+      >
+        <Composer
+          text={composerText}
+          onChangeText={setComposerText}
+          canSend={canSend}
+          sending={chat.sending}
+          onSend={handleSend}
+          onStop={chat.stop}
+          onAttach={() => setAttachHint('附件功能即将推出，敬请期待。')}
         />
+      </View>
       </KeyboardAvoidingView>
 
       <SessionDrawer

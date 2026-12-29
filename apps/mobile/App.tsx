@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { Keyboard, StyleSheet, Text, View } from 'react-native';
 
 import { StatusBar } from 'expo-status-bar';
 import {
@@ -8,36 +8,55 @@ import {
 } from 'react-native-safe-area-context';
 
 import {
-  APP_ICON_NAMES,
   AppBar,
   AppIcon,
-  type AppIconName,
-  Banner,
-  Button,
   IconButton,
-  IconWell,
-  ListRow,
   Screen,
-  Section,
   ThemeProvider,
+  useSafeInsets,
   useTheme,
 } from '@family-ai/shared-ui';
 
 import { Gallery } from './src/Gallery';
+import { FamilyDashboardScreen } from './src/host/FamilyDashboardScreen';
+import { ProfileScreen } from './src/host/ProfileScreen';
+import {
+  TabBar,
+  TAB_BAR_CENTER_PROTRUSION,
+  TAB_BAR_PILL_HEIGHT,
+  type HostTabId,
+} from './src/host/TabBar';
 import { getHost, type HostBootstrap } from './src/host/bootstrap';
+
+/** The plugin mounted as the raised center tab (AI chat). */
+const CHAT_PLUGIN_ID = 'ai-chat';
+
+type SecondaryPage =
+  | { kind: 'plugin'; pluginId: string }
+  | { kind: 'pluginSettings'; pluginId: string }
+  | { kind: 'gallery' }
+  | null;
 
 /**
  * Generic plugin page assembler: render a plugin's `route` slot with the
  * PluginContext created by the host (docs/2026-12-24-ai-chat-plugin-design.md §10).
+ * `embedded` is forwarded so tab-mounted routes can skip the bottom
+ * safe-area inset owned by the shell tab bar; `bottomContentInset`
+ * additionally reserves room for the overlay tab bar at the page's
+ * bottom content edge (the page ground still bleeds to the screen edge).
  */
 function PluginRouteHost({
   host,
   pluginId,
   onBack,
+  embedded = false,
+  bottomContentInset = 0,
 }: {
   host: HostBootstrap;
   pluginId: string;
   onBack: () => void;
+  embedded?: boolean;
+  bottomContentInset?: number;
 }) {
   const theme = useTheme();
   const plugin = host.registry.getPlugin(pluginId);
@@ -65,7 +84,14 @@ function PluginRouteHost({
   // and wrapping it in Screen would double-apply the safe-area insets
   // (the route renders its own Screen).
   if (Route) {
-    return <Route ctx={ctx} onBack={onBack} />;
+    return (
+      <Route
+        ctx={ctx}
+        onBack={onBack}
+        embedded={embedded}
+        bottomContentInset={bottomContentInset}
+      />
+    );
   }
 
   return (
@@ -76,7 +102,7 @@ function PluginRouteHost({
           leading={
             <IconButton
               variant="well"
-              accessibilityLabel="返回管家首页"
+              accessibilityLabel="返回"
               onPress={onBack}
               icon={<AppIcon name="chevron-left" />}
             />
@@ -89,18 +115,23 @@ function PluginRouteHost({
   );
 }
 
-/** Host assembler for a plugin `homeCard` slot (dashboard pattern). */
-function PluginHomeCardHost({
+/**
+ * Host assembler for a plugin `settings` slot, pushed over the profile
+ * tab. The settings body renders its own canvas scroll surface, so the
+ * host supplies the Screen scaffold and AppBar header.
+ */
+function PluginSettingsHost({
   host,
   pluginId,
-  onPress,
+  onBack,
 }: {
   host: HostBootstrap;
   pluginId: string;
-  onPress: () => void;
+  onBack: () => void;
 }) {
+  const theme = useTheme();
   const plugin = host.registry.getPlugin(pluginId);
-  const HomeCard = host.registry.getSlotComponent(pluginId, 'homeCard');
+  const Settings = host.registry.getSlotComponent(pluginId, 'settings');
   const ctx = useMemo(
     () => host.createContext(plugin.manifest),
     [host, plugin],
@@ -110,19 +141,74 @@ function PluginHomeCardHost({
     return () => ctx.disposeContext();
   }, [ctx]);
 
-  if (!HomeCard) {
-    return null;
-  }
-  return <HomeCard ctx={ctx} onPress={onPress} />;
+  const styles = StyleSheet.create({
+    empty: {
+      padding: theme.spacing.lg,
+      color: theme.color.text.secondary,
+      fontSize: theme.fontSize.md,
+    },
+  });
+
+  return (
+    <Screen
+      header={
+        <AppBar
+          title={`${plugin.manifest.name}设置`}
+          leading={
+            <IconButton
+              variant="well"
+              accessibilityLabel="返回我的"
+              onPress={onBack}
+              icon={<AppIcon name="chevron-left" />}
+            />
+          }
+        />
+      }
+    >
+      {Settings ? (
+        <Settings ctx={ctx} />
+      ) : (
+        <Text style={styles.empty}>该插件没有设置页。</Text>
+      )}
+    </Screen>
+  );
+}
+
+/** Placeholder shown on a tab page while the host is still booting. */
+function TabLoadingPlaceholder({ message }: { message: string }) {
+  const theme = useTheme();
+  const styles = useMemo(
+    () =>
+      StyleSheet.create({
+        message: {
+          padding: theme.spacing.lg,
+          ...theme.typography.body,
+          color: theme.color.text.secondary,
+        },
+      }),
+    [theme],
+  );
+  return (
+    <Screen ground="gradient" bottomInset={false}>
+      <Text style={styles.message}>{message}</Text>
+    </Screen>
+  );
 }
 
 function HostShell() {
   const theme = useTheme();
+  const insets = useSafeInsets();
   const [host, setHost] = useState<HostBootstrap | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [selectedPluginId, setSelectedPluginId] = useState<string | null>(null);
   const [gatewayCount, setGatewayCount] = useState<number | null>(null);
-  const [showGallery, setShowGallery] = useState(false);
+  const [activeTab, setActiveTab] = useState<HostTabId>('family');
+  const [mountedTabs, setMountedTabs] = useState<Record<HostTabId, boolean>>({
+    family: true,
+    chat: false,
+    me: false,
+  });
+  const [secondary, setSecondary] = useState<SecondaryPage>(null);
+  const [keyboardVisible, setKeyboardVisible] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -149,150 +235,166 @@ function HostShell() {
     };
   }, []);
 
-  const styles = StyleSheet.create({
-    container: {
-      flexGrow: 1,
-      padding: theme.spacing.lg,
-    },
-    title: {
-      ...theme.typography.title,
-    },
-    subtitle: {
-      ...theme.typography.body,
-      color: theme.color.text.secondary,
-      marginTop: theme.spacing.xs,
-    },
-    message: {
-      color: theme.color.text.secondary,
-      fontSize: theme.fontSize.md,
-      lineHeight: 24,
-      marginTop: theme.spacing.md,
-    },
-    cards: {
-      gap: theme.spacing.sm,
-    },
-  });
+  // The tab bar hides while the keyboard is up so it never squeezes
+  // the chat composer (Android resize) or floats over the keyboard.
+  useEffect(() => {
+    const showSub = Keyboard.addListener('keyboardDidShow', () =>
+      setKeyboardVisible(true),
+    );
+    const hideSub = Keyboard.addListener('keyboardDidHide', () =>
+      setKeyboardVisible(false),
+    );
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, []);
 
-  if (showGallery) {
-    return <Gallery onBack={() => setShowGallery(false)} />;
-  }
+  const styles = useMemo(
+    () =>
+      StyleSheet.create({
+        root: {
+          flex: 1,
+          backgroundColor: theme.color.canvas,
+        },
+        pages: {
+          flex: 1,
+        },
+        page: {
+          position: 'absolute',
+          top: 0,
+          right: 0,
+          bottom: 0,
+          left: 0,
+        },
+        pageHidden: {
+          display: 'none',
+        },
+      }),
+    [theme],
+  );
 
-  if (host && selectedPluginId) {
-    return (
+  const changeTab = (tab: HostTabId) => {
+    setActiveTab(tab);
+    setMountedTabs((prev) =>
+      prev[tab] ? prev : { ...prev, [tab]: true },
+    );
+  };
+
+  const openPlugin = (pluginId: string) => {
+    // The center tab hosts the chat route as a kept-alive page, so
+    // dashboard entries for it switch tabs instead of pushing a
+    // second instance over the shell.
+    if (pluginId === CHAT_PLUGIN_ID) {
+      changeTab('chat');
+    } else {
+      setSecondary({ kind: 'plugin', pluginId });
+    }
+  };
+
+  const closeSecondary = () => setSecondary(null);
+
+  let secondaryContent: ReactNode = null;
+  if (secondary?.kind === 'gallery') {
+    secondaryContent = <Gallery onBack={closeSecondary} />;
+  } else if (host && secondary?.kind === 'plugin') {
+    secondaryContent = (
       <PluginRouteHost
         host={host}
-        pluginId={selectedPluginId}
-        onBack={() => setSelectedPluginId(null)}
+        pluginId={secondary.pluginId}
+        onBack={closeSecondary}
+      />
+    );
+  } else if (host && secondary?.kind === 'pluginSettings') {
+    secondaryContent = (
+      <PluginSettingsHost
+        host={host}
+        pluginId={secondary.pluginId}
+        onBack={closeSecondary}
       />
     );
   }
 
-  const plugins = host ? host.registry.listPlugins() : [];
-  const homeCards = host ? host.registry.collectHomeCards() : [];
-  const homeCardPluginIds = new Set(homeCards.map((card) => card.pluginId));
-  const fallbackPlugins = plugins.filter(
-    (plugin) => !homeCardPluginIds.has(plugin.manifest.id),
+  // The tab bar overlays the pages (absolute, transparent margins),
+  // so tab pages reserve this much at their bottom content edge:
+  // safe-area inset + shell bottom margin + pill + center protrusion
+  // + a breathing gap. The page grounds still bleed to the screen
+  // edge behind the bar. Collapses to 0 while the keyboard is up
+  // (the bar unmounts then, and the composer hugs the keyboard).
+  const tabBarReserve = keyboardVisible
+    ? 0
+    : insets.bottom +
+      theme.spacing.xs * 2 +
+      TAB_BAR_PILL_HEIGHT +
+      TAB_BAR_CENTER_PROTRUSION;
+
+  const tabPage = (tab: HostTabId, content: ReactNode) => (
+    <View
+      style={[styles.page, activeTab === tab ? null : styles.pageHidden]}
+      pointerEvents={activeTab === tab ? 'auto' : 'none'}
+    >
+      {content}
+    </View>
   );
-  const gatewayStatus =
-    gatewayCount !== null && gatewayCount > 0
-      ? `已配置 ${gatewayCount} 个 AI 网关。`
-      : null;
-  const gatewayGuidance =
-    gatewayCount === 0
-      ? '尚未配置 AI 网关：在 apps/mobile/.env.dev 中填入 EXPO_PUBLIC_AI_API_BASE_URL 与 EXPO_PUBLIC_AI_API_KEY 后，用 pnpm start:dev（会自动同步到 .env.local）重新启动；Expo 不直接加载 .env.dev。'
-      : '';
 
   return (
-    <Screen ground="gradient">
-      <ScrollView contentContainerStyle={styles.container}>
-        <Text style={styles.title}>家庭AI管家</Text>
-        <Text style={styles.subtitle}>今天想让管家帮什么忙？</Text>
-        {error ? (
-          <View style={{ marginTop: theme.spacing.md }}>
-            <Banner tone="danger" message={`宿主启动失败：${error}`} />
-          </View>
-        ) : !host ? (
-          <Text style={styles.message}>正在启动家庭管家…</Text>
-        ) : plugins.length === 0 ? (
-          <Text style={styles.message}>
-            宿主核心服务已就绪，暂无已启用的插件。{gatewayGuidance}
-          </Text>
-        ) : (
-          <>
-            {gatewayStatus ? (
-              <View style={{ marginTop: theme.spacing.md }}>
-                <Banner tone="success" message={gatewayStatus} />
-              </View>
-            ) : null}
-            {gatewayGuidance ? (
-              <Text style={styles.message}>{gatewayGuidance}</Text>
-            ) : null}
-            <Section
-              title="家庭看板"
-              style={{ marginTop: theme.spacing.lg }}
-            >
-              <View style={styles.cards}>
-                {homeCards.map((card) => (
-                  <PluginHomeCardHost
-                    key={card.pluginId}
-                    host={host}
-                    pluginId={card.pluginId}
-                    onPress={() => setSelectedPluginId(card.pluginId)}
-                  />
-                ))}
-                {fallbackPlugins.map((plugin) => {
-                  const manifestIcon = plugin.manifest.icon;
-                  const iconName: AppIconName =
-                    manifestIcon &&
-                    (APP_ICON_NAMES as string[]).includes(manifestIcon)
-                      ? (manifestIcon as AppIconName)
-                      : 'sparkles';
-                  const isChat = iconName === 'message-circle';
-                  return (
-                    <ListRow
-                      key={plugin.manifest.id}
-                      title={plugin.manifest.name}
-                      subtitle={`${plugin.manifest.id} · v${plugin.manifest.version}`}
-                      accessibilityLabel={`打开${plugin.manifest.name}`}
-                      leading={
-                        <IconWell
-                          backgroundColor={
-                            isChat
-                              ? theme.color.voice.wash
-                              : theme.color.accent.wash
-                          }
-                        >
-                          <AppIcon
-                            name={iconName}
-                            size={20}
-                            color={
-                              isChat
-                                ? theme.color.voice.primary
-                                : theme.color.accent.ink
-                            }
-                          />
-                        </IconWell>
+    <View style={styles.root}>
+      {secondaryContent ?? (
+        <>
+          <View style={styles.pages}>
+            {tabPage(
+              'family',
+              <FamilyDashboardScreen
+                host={host}
+                error={error}
+                gatewayCount={gatewayCount}
+                bottomContentInset={tabBarReserve}
+                onOpenPlugin={openPlugin}
+              />,
+            )}
+            {mountedTabs.chat
+              ? tabPage(
+                  'chat',
+                  host ? (
+                    <PluginRouteHost
+                      host={host}
+                      pluginId={CHAT_PLUGIN_ID}
+                      embedded
+                      bottomContentInset={tabBarReserve}
+                      onBack={() => changeTab('family')}
+                    />
+                  ) : (
+                    <TabLoadingPlaceholder message="正在启动家庭管家…" />
+                  ),
+                )
+              : null}
+            {mountedTabs.me
+              ? tabPage(
+                  'me',
+                  host ? (
+                    <ProfileScreen
+                      host={host}
+                      gatewayCount={gatewayCount}
+                      bottomContentInset={tabBarReserve}
+                      onOpenPluginSettings={(pluginId) =>
+                        setSecondary({ kind: 'pluginSettings', pluginId })
                       }
-                      onPress={() =>
-                        setSelectedPluginId(plugin.manifest.id)
+                      onOpenGallery={() =>
+                        setSecondary({ kind: 'gallery' })
                       }
                     />
-                  );
-                })}
-              </View>
-            </Section>
-          </>
-        )}
-        {__DEV__ ? (
-          <Button
-            title="组件展厅（开发）"
-            variant="ghost"
-            onPress={() => setShowGallery(true)}
-            style={{ marginTop: theme.spacing.lg, alignSelf: 'flex-start' }}
-          />
-        ) : null}
-      </ScrollView>
-    </Screen>
+                  ) : (
+                    <TabLoadingPlaceholder message="正在启动家庭管家…" />
+                  ),
+                )
+              : null}
+          </View>
+          {!keyboardVisible ? (
+            <TabBar activeTab={activeTab} onChange={changeTab} />
+          ) : null}
+        </>
+      )}
+    </View>
   );
 }
 

@@ -124,6 +124,7 @@ export function Gallery({ onBack }: { onBack: () => void }) {
           <Text style={styles.swatchLabel}>渐变地 gradient（首页 / 聊天会话）</Text>
           <Text style={styles.demoText}>
             内容页是平面画布地，卡片与覆盖层逐级抬升；渐变用于首页与聊天会话面，白色卡片浮于其上。
+            嵌入宿主底部 Tab 外壳的页面传 bottomInset={false}，底部安全区由外壳统一处理。
           </Text>
         </Section>
 
@@ -210,6 +211,34 @@ export function Gallery({ onBack }: { onBack: () => void }) {
                   name="message-circle"
                   size={20}
                   color={theme.color.voice.primary}
+                />
+              </IconWell>
+              <IconWell backgroundColor={theme.color.surface.inset}>
+                <AppIcon
+                  name="house"
+                  size={20}
+                  color={theme.color.text.secondary}
+                />
+              </IconWell>
+              <IconWell backgroundColor={theme.color.accent.wash}>
+                <AppIcon
+                  name="circle-user-round"
+                  size={20}
+                  color={theme.color.accent.ink}
+                />
+              </IconWell>
+              <IconWell backgroundColor={theme.color.accent.wash}>
+                <AppIcon
+                  name="sliders-horizontal"
+                  size={20}
+                  color={theme.color.accent.ink}
+                />
+              </IconWell>
+              <IconWell backgroundColor={theme.color.surface.inset}>
+                <AppIcon
+                  name="users-round"
+                  size={20}
+                  color={theme.color.text.secondary}
                 />
               </IconWell>
               <Text style={styles.demoText}>可点按卡片，图标井用语义色。</Text>
