@@ -1,4 +1,4 @@
-import type { GatewayProfile } from '@family-ai/plugin-sdk';
+import type { GatewayProfile, ModelInfo } from '@family-ai/plugin-sdk';
 
 import {
   FamilyMember,
@@ -29,6 +29,18 @@ interface PluginStateRow {
   granted_permissions: string;
 }
 
+interface GatewayModelCacheRow {
+  profile_id: string;
+  fetched_at: number;
+  models_json: string;
+}
+
+/** Persistent per-profile model-list cache (non-sensitive; keys stay in SecureStore). */
+export interface GatewayModelCacheEntry {
+  fetchedAt: number;
+  models: ModelInfo[];
+}
+
 const SCHEMA: readonly string[] = [
   `CREATE TABLE IF NOT EXISTS family_members (
      id TEXT PRIMARY KEY,
@@ -48,6 +60,11 @@ const SCHEMA: readonly string[] = [
      enabled INTEGER NOT NULL,
      sort_order INTEGER NOT NULL,
      granted_permissions TEXT NOT NULL
+   );`,
+  `CREATE TABLE IF NOT EXISTS gateway_model_cache (
+     profile_id TEXT PRIMARY KEY,
+     fetched_at INTEGER NOT NULL,
+     models_json TEXT NOT NULL
    );`,
 ];
 
@@ -79,6 +96,38 @@ export function rowToGatewayProfile(row: GatewayProfileRow): GatewayProfile {
     apiKeyRef: row.api_key_ref,
     ...(customHeaders ? { customHeaders } : {}),
   };
+}
+
+export function rowToGatewayModelCache(
+  row: GatewayModelCacheRow,
+): GatewayModelCacheEntry | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(row.models_json) as unknown;
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(parsed)) {
+    return null;
+  }
+  const models: ModelInfo[] = [];
+  for (const entry of parsed) {
+    if (entry && typeof entry === 'object') {
+      const record = entry as Record<string, unknown>;
+      if (typeof record.id === 'string') {
+        models.push({
+          id: record.id,
+          ...(typeof record.ownedBy === 'string'
+            ? { ownedBy: record.ownedBy }
+            : {}),
+          ...(typeof record.created === 'number'
+            ? { created: record.created }
+            : {}),
+        });
+      }
+    }
+  }
+  return { fetchedAt: row.fetched_at, models };
 }
 
 export function rowToPluginState(row: PluginStateRow): PluginState {
@@ -160,6 +209,32 @@ export class HostRepository {
 
   async removeProfile(id: string): Promise<void> {
     await this.db.runAsync('DELETE FROM gateway_profiles WHERE id = ?;', [id]);
+  }
+
+  async getModelCache(profileId: string): Promise<GatewayModelCacheEntry | null> {
+    const row = await this.db.getFirstAsync<GatewayModelCacheRow>(
+      'SELECT profile_id, fetched_at, models_json FROM gateway_model_cache WHERE profile_id = ?;',
+      [profileId],
+    );
+    return row ? rowToGatewayModelCache(row) : null;
+  }
+
+  async saveModelCache(profileId: string, entry: GatewayModelCacheEntry): Promise<void> {
+    await this.db.runAsync(
+      `INSERT INTO gateway_model_cache (profile_id, fetched_at, models_json)
+       VALUES (?, ?, ?)
+       ON CONFLICT(profile_id) DO UPDATE SET
+         fetched_at = excluded.fetched_at,
+         models_json = excluded.models_json;`,
+      [profileId, entry.fetchedAt, JSON.stringify(entry.models)],
+    );
+  }
+
+  async removeModelCache(profileId: string): Promise<void> {
+    await this.db.runAsync(
+      'DELETE FROM gateway_model_cache WHERE profile_id = ?;',
+      [profileId],
+    );
   }
 
   async listPluginStates(): Promise<PluginState[]> {

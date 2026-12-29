@@ -49,6 +49,7 @@ export function createCoreServices(
   const hostRepository = new HostRepository(options.db);
   const ai = new AIService({
     profiles: hostRepository,
+    modelCache: hostRepository,
     secureStore: options.secureStore,
     ...(options.aiFetch ? { fetchFn: options.aiFetch } : {}),
   });

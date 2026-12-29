@@ -166,13 +166,13 @@ ctx.intents.emit('reminder.create', { title: '周六买菜', at: '2026-12-26T09:
 职责：对上层（聊天插件及其他插件）提供统一 AI 能力，与具体模型厂商解耦。
 
 - **网关配置（Profiles）**：支持多个 `{ name, baseUrl, apiKeyRef, customHeaders }`；密钥本体只存 SecureStore，配置表只存引用。
-- **模型发现**：`GET /v1/models` 拉取并缓存模型列表，失败时允许手填模型名。
+- **模型发现**：`GET /v1/models` 拉取模型列表并按 profile 持久缓存（宿主 SQLite `gateway_model_cache` 表存 `{profileId, fetchedAt, models}`，内存作一级缓存）。列表读取走 stale-while-revalidate：新鲜期（默认 5 分钟）内直接返回缓存，过期后先返回旧列表、后台静默刷新，刷新失败保留旧列表并在退避窗口（默认 60 秒）内不重复重试；完全无缓存时才同步拉取（15 秒超时）。模型只能来自网关列表（不提供手填模型名）。
 - **思考深度统一映射**：UI 只暴露 `off | low | medium | high | max` 五档；适配层按厂商翻译为 `reasoning_effort`、thinking budget 等参数，网关不支持时静默忽略。
 - **适配器模式**：默认实现 `OpenAICompatibleAdapter`（请求构造 + 流增量解析，分离 `content` 与 `reasoning_content`）；将来接 Anthropic 原生协议时新增适配器，不影响插件层。
 - **流式与中断**：SSE 分片解析（`data:` 行聚合、 `[DONE]` 收尾），支持 Abort 与重试；增量先节流合并（50–100ms）再通知 UI。
 - **多模态消息**：统一 content parts 结构 `[{type:'text'}, {type:'image_url'}, {type:'file'}]`；优先走网关文件接口，失败降级 base64，附件由 FileService 预处理后传入。
 
-对外契约（供插件调用）只包含：`listModels()`、`streamChat(input, callbacks)`、`testConnection()`、`getProfiles()`（不含密钥）。
+对外契约（供插件调用）只包含：`listModels(profileId?)`（有缓存立即返回、过期后台刷新）、`refreshModels(profileId?, options?)`（等待新鲜结果，`options.force` 绕过新鲜期与退避，供手动刷新与连通测试）、`streamChat(input, callbacks)`、`testConnection()`（内部强制刷新，不吃缓存）、`getProfiles()`（不含密钥）。
 
 ### 6.2 FileService
 
@@ -202,6 +202,10 @@ type GatewayProfile = {                            // 密钥本体不在此表
   apiKeyRef: string;                               // 对应 SecureStore 的 key 名
   customHeaders?: Record<string, string>;
 };
+type GatewayModelCache = {                         // 按 profile 的模型列表持久缓存（SWR，见 §6.1）；密钥本体不在此表
+  profileId: string; fetchedAt: number;
+  models: { id: string; ownedBy?: string; created?: number }[];
+};
 type PluginState = {                               // 插件启停与排序、授权
   pluginId: string; enabled: boolean; order: number;
   grantedPermissions: string[];
@@ -223,7 +227,7 @@ type Attachment = { id, messageId, kind: 'image' | 'file' | 'video', mime, size,
 
 - **页面**：会话列表（抽屉）、聊天页、设置（默认模型、默认思考深度）；
 - **输入区**：文本、图片、文件附件（经 FileService 预处理），发送后附件在消息中以卡片形式预览（图片缩略图、文件类型徽标）；
-- **模型与深度选择器**：模型由 `ctx.ai.listModels()` 提供，思考深度五档经适配层翻译；当前会话的模型与深度随会话保存；
+- **模型与深度选择器**：模型由 `ctx.ai.listModels()`/`refreshModels()` 的宿主持久缓存提供（缓存优先、后台刷新），思考深度五档经适配层翻译；当前会话的模型与深度随会话保存；
 - **思考过程展示**：`reasoning_content` 渲染为可折叠区域，与正式回答分开展示；
 - **会话管理**：流式状态落库，支持中断、失败重试、删除；发送前做简单上下文裁剪（最近 N 条 + 字符上限）；
 - **插槽贡献**：注册 `route`（聊天页）、`homeCard`（如「AI 管家今日建议」或最近会话摘要）、`quickAction`（首页悬浮「问问管家」）、`shareTarget`（接收分享的图片/文件）；

@@ -5,6 +5,7 @@ import type {
   GatewayProfile,
   ModelInfo,
   PluginContext,
+  RefreshModelsOptions,
 } from '@family-ai/plugin-sdk';
 
 import {
@@ -44,6 +45,10 @@ export interface UseAiChatResult {
   notice: string | null;
   needsReselect: boolean;
   loadModels: (profileId: string) => Promise<ModelInfo[]>;
+  refreshModels: (
+    profileId: string,
+    options?: RefreshModelsOptions,
+  ) => Promise<ModelInfo[]>;
   updateSettings: (patch: Partial<AiChatSettings>) => void;
   updateSelection: (patch: Partial<SelectionState>) => void;
   updateDraftText: (text: string) => void;
@@ -244,8 +249,26 @@ export function useAiChat(ctx: PluginContext | null): UseAiChatResult {
       if (!ctx || !profileId) {
         return [];
       }
-      // Always pass profileId explicitly (design §5.1); host caches 5 min.
+      // Always pass profileId explicitly (design §5.1); host serves its
+      // persistent cache stale-while-revalidate, so this resolves
+      // instantly whenever any list was ever fetched for the profile.
       return ctx.ai.listModels(profileId);
+    },
+    [ctx],
+  );
+
+  const refreshModels = useCallback(
+    async (
+      profileId: string,
+      options?: RefreshModelsOptions,
+    ): Promise<ModelInfo[]> => {
+      if (!ctx || !profileId) {
+        return [];
+      }
+      // Awaited convergence/manual refresh: joins the host's background
+      // revalidation when one is running, fetches when stale, and with
+      // `force` bypasses the fresh window (manual refresh button).
+      return ctx.ai.refreshModels(profileId, options);
     },
     [ctx],
   );
@@ -279,25 +302,12 @@ export function useAiChat(ctx: PluginContext | null): UseAiChatResult {
   const updateSelection = (patch: Partial<SelectionState>): void => {
     const next = { ...selection, ...patch };
     setSelection(next);
-    // Remember the confirmed choice as the last-used default: a draft
-    // confirm (no session yet) must persist somewhere (design §5.2
-    // "确认才落盘"), and new sessions inherit it from settings. Without
-    // this, draft confirms were memory-only and new sessions reverted
-    // to the settings-page defaults (model/thinking appeared forgotten).
-    if (storage) {
-      const nextSettings = mergeSettings({
-        ...settings,
-        profileId: next.profileId || undefined,
-        modelId: next.modelId || undefined,
-        thinkingLevel: next.thinkingLevel,
-      });
-      setSettings(nextSettings);
-      storage
-        .saveSettings(nextSettings)
-        .catch((error: unknown) =>
-          setNotice(normalizeErrorMessage(error)),
-        );
-    }
+    // Session-scoped only (design §5.2): a confirmed choice sticks to
+    // the active session, or stays as the in-memory draft that the
+    // first send freezes into the new session. It must NOT rewrite the
+    // global defaults in settings — those change only explicitly on
+    // the settings page, so new sessions keep inheriting the configured
+    // default instead of whatever was last picked in some chat.
     if (!activeSession || !storage) {
       return;
     }
@@ -357,9 +367,15 @@ export function useAiChat(ctx: PluginContext | null): UseAiChatResult {
       return;
     }
     void persistActiveMessages();
+    // Already composing a draft (no active session): keep its picked
+    // selection. Leaving a real session always resets to the global
+    // defaults from settings (design §5.2).
+    const wasDraft = !activeSessionId;
     setActiveSessionId(null);
     setMessages([]);
-    setSelection(selectionFromSettings(settings, profiles));
+    if (!wasDraft) {
+      setSelection(selectionFromSettings(settings, profiles));
+    }
   };
 
   const deleteSession = async (sessionId: string): Promise<void> => {
@@ -724,6 +740,7 @@ export function useAiChat(ctx: PluginContext | null): UseAiChatResult {
     notice,
     needsReselect,
     loadModels,
+    refreshModels,
     updateSettings,
     updateSelection,
     updateDraftText,

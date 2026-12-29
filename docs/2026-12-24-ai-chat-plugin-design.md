@@ -14,7 +14,7 @@
 
 - 会话管理：新建 / 切换 / 删除会话，标题由 AI 在首轮回复后自动总结（失败回落首行截断），本地持久化，重启可恢复；
 - 流式聊天：发送、增量渲染、停止生成、失败重试，流式状态落库（`streaming` 未完成消息重启后标记为 `aborted`）；
-- **选模型**：网关配置（profile）+ 模型两级选择，列表来自 `ctx.ai.listModels(profileId)`，拉不到时支持手填模型名；
+- **选模型**：网关配置（profile）+ 模型两级选择，列表来自 `ctx.ai.listModels(profileId)`/`refreshModels(profileId)` 的宿主持久缓存（stale-while-revalidate，无缓存时同步拉取）；
 - **选思考深度**：`off | low | medium | high | max` 五档，逐会话保存、逐条消息快照，思考过程（reasoning）可折叠展示；
 - 插件设置页：默认 profile / 默认模型 / 默认思考深度 / 清空全部会话。
 
@@ -24,7 +24,7 @@
 
 - 插件包位置：`plugins/ai-chat/`（pnpm workspace `plugins/*` 已覆盖）。
 - 只依赖 `@family-ai/plugin-sdk`、`@family-ai/shared-ui`、`@family-ai/design-tokens` 与 React / React Native；不得 import 宿主实现（`apps/mobile` 的 `core`/`services`）或任何其他插件（约定 §2）。
-- 一切 AI 能力只经 `PluginContext.ai`（`AIServiceContract`）：`getProfiles()`、`listModels(profileId?)`、`streamChat(input, callbacks)`、`testConnection(profileId?)`。插件永远拿不到 API Key，网关密钥只由宿主 `AIService` 从 SecureStore 读取（架构 §6.1）。
+- 一切 AI 能力只经 `PluginContext.ai`（`AIServiceContract`）：`getProfiles()`、`listModels(profileId?)`、`refreshModels(profileId?, options?)`、`streamChat(input, callbacks)`、`testConnection(profileId?)`。插件永远拿不到 API Key，网关密钥只由宿主 `AIService` 从 SecureStore 读取（架构 §6.1）。
 - 文件能力只经 `ctx.files`，持久化只经 `ctx.storage`（插件命名空间 KV，自动隔离）；不直接读写 SQLite——现有 SDK 只暴露 `NamespacedStorage`，插件表/SQL 的扩展见 §12。
 - 主题只经 `shared-ui` 的 `useTheme()` 读语义 token，不自建 `ThemeProvider`，不硬编码颜色/字号/间距/圆角（约定 §3、§4）。当前 `shared-ui` 只导出主题（`ThemeProvider`/`useTheme`，宿主 `App.tsx` 已在根部挂载，默认 `lightTheme`），尚无 Button/Card 等组件，故插件界面组件全部留在插件内（约定 §5：有业务语义的组件不进共享包，待第二个插件实际复用再沉淀）；`ctx.ui` 的可选组件仅作将来注入，不作为存在性前提——现宿主 `bootstrap` 未向 `createHostCore` 传 `sharedUI`，`ctx.ui` 恒为空对象。
 - 插件零新增三方依赖（P0）：列表用 RN `FlatList`（倒序）、图标用文本符号、Markdown 推迟（§11）。后续若引入 `@shopify/flash-list`、`react-native-markdown-display`、`lucide-react-native` 或状态库（zustand），须在实现变更里说明理由并统一全仓版本（约定 §8）；架构文档 §4 的选型是备选池，不意味着首版全量引入。
@@ -62,7 +62,7 @@ export const aiChatPlugin: FamilyPlugin = {
 | 界面 | 位置 | 内容 |
 |---|---|---|
 | 聊天页 | `route` 插槽 | 顶栏（返回、居中标题 + 模型选择芯片、会话抽屉入口；整块点击开模型 Sheet）、消息列表、输入区（思考档位行 + 附件位 + 文本框 + 发送/停止） |
-| 会话抽屉 | 聊天页内层（Sheet） | 会话列表（标题、更新时间、当前模型小字）、新建、删除（二次确认）、设置入口 |
+| 会话抽屉 | 聊天页内层（Sheet） | 会话列表（标题、更新时间、当前模型小字）、新建、删除（二次确认）；不放全局模型设置入口（与宿主 AI 网关入口重复，只保留一份） |
 | 模型选择 Sheet | 聊天页内层 | 网关配置选择 → 模型搜索/列表 → 思考深度五档，草稿态，确认后生效 |
 | 设置页 | `settings` 插槽 | 默认配置（profile/模型/思考深度/可选系统提示词）、清空全部会话 |
 | 首页卡片 | `homeCard` 插槽 | 最近会话标题与更新时间，点击打开聊天页（`onPress` 由宿主装配器注入，见 §10） |
@@ -84,9 +84,9 @@ type SettingsSlotProps = { ctx?: PluginContext };
 模型隶属于网关配置：用户自备 Key 的网关可有多个 profile（LiteLLM / One-API / OpenRouter 等），每个 profile 的模型列表不同。因此选择是两级：**profile → 该 profile 的模型**。
 
 - profile 列表：`ctx.ai.getProfiles()`（只含 `{id, name, baseUrl, apiKeyRef, …}`，无密钥）。插件**不提供新建/编辑 profile 的入口**——`AIServiceContract` 无此能力（宿主内部 `AIService.createProfile/deleteProfile` 存在但未进契约、也无 UI）。现状：宿主设置页尚不存在，默认 profile 由 `host/bootstrap.ts` 从环境变量种子创建——`EXPO_PUBLIC_AI_API_BASE_URL` / `EXPO_PUBLIC_AI_API_KEY`（`apps/mobile/.env.dev` 等，见 `.env.example`，按 `baseUrl` 去重，key 拷入 SecureStore；属 BYOK 开发便利，正式发布应走宿主设置页录入）。插件在无 profile 时只显示与现状一致的引导文案（「尚未配置 AI 网关：在 `apps/mobile/.env.dev` 填入 `EXPO_PUBLIC_AI_API_BASE_URL` 与 `EXPO_PUBLIC_AI_API_KEY` 后重新打包」，与 `App.tsx` 首页提示同口径），发送禁用；设置页落地后文案再改为指向设置页。另注：`getProfiles()` 按 `name ASC` 排序（`HostRepository.listProfiles`），「第一个 profile」指名称序第一，非创建时间序——插件兜底选择不依赖创建顺序（见 §5.2）。
-- 模型列表：`ctx.ai.listModels(profileId)`。宿主侧有 5 分钟缓存，插件侧不自建第二份缓存；切换 profile 后以新 `profileId` 重新拉取。列表可能有数百个模型（OpenRouter 类），Sheet 内必须有搜索框，列表用 `FlatList` 虚拟化。
+- 模型列表：`ctx.ai.listModels(profileId)` 读取宿主侧按 profile 持久化的缓存（SQLite，跨重启保留；新鲜期默认 5 分钟）。过期走 stale-while-revalidate：Sheet 先展示旧列表（插件侧不自建第二份缓存，仅保留展示态），同时经 `refreshModels(profileId)` 等待宿主后台刷新结果并替换列表；刷新失败保留旧列表，宿主在 60 秒退避窗口内不重复请求。模型 Sheet 内不提供手动刷新入口；手动刷新只在插件设置页的「默认网关与模型」区（全局默认配置页，家庭页与「我的」页的 AI 网关入口都通向该页，见 §4）。错误态重试以 `refreshModels(profileId, {force:true})` 绕过新鲜期/退避强制拉取。切换 profile 后以新 `profileId` 走同一流程（该 profile 无缓存时才在 Sheet 内等待拉取）。列表可能有数百个模型（OpenRouter 类），Sheet 内必须有搜索框，列表用 `FlatList` 虚拟化。
 - **显式传 `profileId`**：宿主在未传时默认取第一个 profile。插件有明确选择时必须显式传选中的 `profileId`，避免用户配了多个网关时「默认第一个」与界面显示不一致。
-- 拉取失败 / 返回空：Sheet 展示可重试的错误空状态；不提供手动填写模型名（2026-12-25 按用户要求移除），模型只能来自网关列表。
+- 拉取失败 / 返回空：无缓存时 Sheet 展示可重试的错误空状态，点重试以强制刷新重新拉取；已有缓存列表时刷新失败不清空列表，仅提示「刷新失败」并保留重试入口。不提供手动填写模型名（2026-12-25 按用户要求移除），模型只能来自网关列表。
 
 ### 5.2 保存粒度与生效时机
 
@@ -98,8 +98,8 @@ type SettingsSlotProps = { ctx?: PluginContext };
 
 （兜底中的「第一个 profile」即宿主未传 `profileId` 时 `resolveProfile` 取的列表首项，列表按 `name ASC` 排序，见 §5.1；插件显式传 `profileId` 后不依赖此兜底。）
 
-- 插件默认：设置页维护的 `{ profileId?, modelId?, thinkingLevel }`。无任何已选模型时，首次打开 Sheet 拉到列表后默认选中列表第一项，仅作草稿，确认才落盘。
-- 会话级：在已有会话里切换模型，只影响**之后发送的消息**，不回溯改历史消息；每条助手消息记录实际使用的 `modelId` 快照（`StreamChatResult.model` 若网关回填则覆盖请求值展示）。
+- 插件默认：仅在设置页显式维护的 `{ profileId?, modelId?, thinkingLevel }`（即时保存），聊天内选模型不回写默认。无任何已选模型时，首次打开 Sheet 拉到列表后默认选中列表第一项，仅作草稿；已有会话时确认即落盘到该会话，无会话时仅存内存草稿、首次发送时冻结进新会话。
+- 会话级：在已有会话里切换模型只写会话（`ChatSession`），不回写插件默认；只影响**之后发送的消息**，不回溯改历史消息；每条助手消息记录实际使用的 `modelId` 快照（`StreamChatResult.model` 若网关回填则覆盖请求值展示）。
 - 流式生成期间切换：允许打开 Sheet 并修改，但提示「下条消息生效」；当前在途请求用发送时快照（宿主请求体在 `buildChatRequest` 时已定型，不受影响）。
 
 ### 5.3 失效模型处理

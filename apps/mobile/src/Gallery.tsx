@@ -157,6 +157,12 @@ export function Gallery({ onBack }: { onBack: () => void }) {
               onPress={() => undefined}
               icon={<AppIcon name="menu" />}
             />
+            <IconButton
+              variant="well"
+              accessibilityLabel="刷新（井样式）"
+              onPress={() => undefined}
+              icon={<AppIcon name="refresh-cw" />}
+            />
             <Chip
               label="可选中"
               selected={chipSelected}

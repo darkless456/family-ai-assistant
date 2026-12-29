@@ -44,6 +44,7 @@ function makeContext(granted: string[]): Harness {
   });
   const ai: AIServiceContract = {
     listModels: vi.fn(async () => [{ id: 'm1' }]),
+    refreshModels: vi.fn(async () => [{ id: 'm1' }]),
     streamChat: vi.fn(async () => ({ content: '', reasoning: '' })),
     testConnection: vi.fn(async () => ({ ok: true })),
     getProfiles: vi.fn(async () => []),
@@ -86,6 +87,7 @@ describe('createPluginContext permission gating', () => {
     // Permission assertions run synchronously in the wrappers, before any
     // service promise exists, so denial surfaces as a throw, not a rejection.
     expect(() => ctx.ai.listModels()).toThrow(/ai\.use/);
+    expect(() => ctx.ai.refreshModels()).toThrow(/ai\.use/);
     expect(() => ctx.ai.getProfiles()).toThrow(/ai\.use/);
     expect(() =>
       ctx.ai.streamChat({ model: 'm', messages: [] }),
@@ -103,6 +105,7 @@ describe('createPluginContext permission gating', () => {
     expect(() => ctx.notify.requestPermission()).toThrow(/notify\.schedule/);
 
     expect(ai.listModels).not.toHaveBeenCalled();
+    expect(ai.refreshModels).not.toHaveBeenCalled();
     expect(files.pickImages).not.toHaveBeenCalled();
     expect(notify.scheduleFor).not.toHaveBeenCalled();
   });
@@ -112,6 +115,10 @@ describe('createPluginContext permission gating', () => {
 
     await ctx.ai.listModels('p1');
     expect(vi.mocked(ai.listModels)).toHaveBeenCalledWith('p1');
+    await ctx.ai.refreshModels('p1', { force: true });
+    expect(vi.mocked(ai.refreshModels)).toHaveBeenCalledWith('p1', {
+      force: true,
+    });
     await ctx.files.pickImages();
     expect(files.pickImages).toHaveBeenCalledTimes(1);
     const id = await ctx.notify.schedule({ title: '提醒' });

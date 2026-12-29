@@ -16,6 +16,9 @@ import {
 
 import type { HostBootstrap } from './bootstrap';
 
+/** Chat plugin whose settings page now hosts the gateway defaults UI. */
+const CHAT_PLUGIN_ID = 'ai-chat';
+
 export interface ProfileScreenProps {
   host: HostBootstrap;
   gatewayCount: number | null;
@@ -79,8 +82,17 @@ export function ProfileScreen({
 
   const plugins = host.registry.listPlugins();
   const enabledCount = host.registry.listEnabledIds().length;
+  // The chat plugin's settings page is reached via the AI gateway row
+  // above (it now hosts default gateway/model/thinking config), so it
+  // is excluded from the generic per-plugin settings rows to avoid two
+  // adjacent entries opening the same page.
+  const hasChatSettings =
+    plugins.some((plugin) => plugin.manifest.id === CHAT_PLUGIN_ID) &&
+    Boolean(host.registry.getSlotComponent(CHAT_PLUGIN_ID, 'settings'));
   const settingsPlugins = plugins.filter(
-    (plugin) => host.registry.getSlotComponent(plugin.manifest.id, 'settings'),
+    (plugin) =>
+      plugin.manifest.id !== CHAT_PLUGIN_ID &&
+      host.registry.getSlotComponent(plugin.manifest.id, 'settings'),
   );
   const gatewaySubtitle =
     gatewayCount === null
@@ -160,6 +172,9 @@ export function ProfileScreen({
             <ListRow
               title="AI 网关"
               subtitle={gatewaySubtitle}
+              accessibilityLabel={
+                hasChatSettings ? '打开模型网关配置' : undefined
+              }
               leading={
                 <IconWell backgroundColor={theme.color.accent.wash}>
                   <AppIcon
@@ -168,6 +183,11 @@ export function ProfileScreen({
                     color={theme.color.accent.ink}
                   />
                 </IconWell>
+              }
+              onPress={
+                hasChatSettings
+                  ? () => onOpenPluginSettings(CHAT_PLUGIN_ID)
+                  : undefined
               }
             />
             {settingsPlugins.map((plugin) => (

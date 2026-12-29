@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   HostRepository,
   rowToFamilyMember,
+  rowToGatewayModelCache,
   rowToGatewayProfile,
   rowToPluginState,
 } from './host-repository';
@@ -74,6 +75,32 @@ describe('row mappers', () => {
     ).not.toHaveProperty('customHeaders');
   });
 
+  it('maps model caches, tolerating corrupt payloads', () => {
+    expect(
+      rowToGatewayModelCache({
+        profile_id: 'g1',
+        fetched_at: 42,
+        models_json: JSON.stringify([
+          { id: 'model-a', ownedBy: 'vendor-a', created: 7 },
+          { id: 'model-b' },
+          { notAnId: true },
+        ]),
+      }),
+    ).toEqual({
+      fetchedAt: 42,
+      models: [
+        { id: 'model-a', ownedBy: 'vendor-a', created: 7 },
+        { id: 'model-b' },
+      ],
+    });
+    expect(
+      rowToGatewayModelCache({ profile_id: 'g1', fetched_at: 1, models_json: 'oops{' }),
+    ).toBeNull();
+    expect(
+      rowToGatewayModelCache({ profile_id: 'g1', fetched_at: 1, models_json: '{"id":"m"}' }),
+    ).toBeNull();
+  });
+
   it('maps plugin states, tolerating corrupt permission lists', () => {
     expect(
       rowToPluginState({
@@ -108,13 +135,14 @@ describe('row mappers', () => {
 });
 
 describe('HostRepository', () => {
-  it('creates the three host tables on init', async () => {
+  it('creates the host tables on init', async () => {
     const db = new FakeDb();
     await new HostRepository(db).init();
-    expect(db.execCalls).toHaveLength(3);
+    expect(db.execCalls).toHaveLength(4);
     expect(db.execCalls.join('\n')).toContain('family_members');
     expect(db.execCalls.join('\n')).toContain('gateway_profiles');
     expect(db.execCalls.join('\n')).toContain('plugin_states');
+    expect(db.execCalls.join('\n')).toContain('gateway_model_cache');
     for (const sql of db.execCalls) {
       expect(sql).toContain('CREATE TABLE IF NOT EXISTS');
     }
@@ -233,5 +261,46 @@ describe('HostRepository', () => {
     await expect(repo.listPluginStates()).resolves.toEqual([
       { pluginId: 'ai-chat', enabled: false, order: 0, grantedPermissions: [] },
     ]);
+  });
+
+  it('round-trips the gateway model cache', async () => {
+    const db = new FakeDb();
+    const repo = new HostRepository(db);
+
+    await repo.saveModelCache('g1', {
+      fetchedAt: 99,
+      models: [{ id: 'model-a', ownedBy: 'vendor-a' }],
+    });
+    expect(db.runCalls[0]?.source).toContain('gateway_model_cache');
+    expect(db.runCalls[0]?.source).toContain('ON CONFLICT(profile_id)');
+    expect(db.runCalls[0]?.params).toEqual([
+      'g1',
+      99,
+      JSON.stringify([{ id: 'model-a', ownedBy: 'vendor-a' }]),
+    ]);
+
+    db.firstResult = {
+      profile_id: 'g1',
+      fetched_at: 99,
+      models_json: JSON.stringify([{ id: 'model-a', ownedBy: 'vendor-a' }]),
+    };
+    await expect(repo.getModelCache('g1')).resolves.toEqual({
+      fetchedAt: 99,
+      models: [{ id: 'model-a', ownedBy: 'vendor-a' }],
+    });
+    expect(db.getFirstCalls[0]?.params).toEqual(['g1']);
+
+    db.firstResult = null;
+    await expect(repo.getModelCache('missing')).resolves.toBeNull();
+
+    // Corrupt stored payloads degrade to a cache miss, not an error.
+    db.firstResult = { profile_id: 'g1', fetched_at: 1, models_json: 'oops{' };
+    await expect(repo.getModelCache('g1')).resolves.toBeNull();
+
+    await repo.removeModelCache('g1');
+    expect(db.runCalls[1]?.source).toContain(
+      'DELETE FROM gateway_model_cache',
+    );
+    expect(db.runCalls[1]?.params).toEqual(['g1']);
   });
 });

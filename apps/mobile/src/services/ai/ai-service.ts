@@ -9,6 +9,7 @@ import {
   AiServiceError,
   CreateProfileInput,
   ModelInfo,
+  RefreshModelsOptions,
   StreamChatCallbacks,
   StreamChatInput,
   StreamChatResult,
@@ -21,13 +22,30 @@ export interface GatewayProfileRepository {
   removeProfile(id: string): Promise<void>;
 }
 
+/** Persistent (cross-restart) per-profile model-list cache. */
+export interface GatewayModelCacheRepository {
+  getModelCache(profileId: string): Promise<ModelCacheEntry | null>;
+  saveModelCache(profileId: string, entry: ModelCacheEntry): Promise<void>;
+  removeModelCache(profileId: string): Promise<void>;
+}
+
+export interface ModelCacheEntry {
+  fetchedAt: number;
+  models: ModelInfo[];
+}
+
 export interface AIServiceDeps {
   profiles: GatewayProfileRepository;
   secureStore: SecureStoreAdapter;
+  /** Optional cross-restart model-list cache; without it only the in-memory cache applies. */
+  modelCache?: GatewayModelCacheRepository;
   fetchFn?: typeof fetch;
   adapter?: OpenAICompatibleAdapter;
   now?: () => number;
+  /** Fresh window: within it, cached models are served without refreshing. Past it, stale-while-revalidate applies. Default 5 min. */
   modelCacheTtlMs?: number;
+  /** After a failed refresh, background retries wait this long before trying again (manual force ignores it). Default 60s. */
+  modelRefreshBackoffMs?: number;
   /** Abort /models requests that hang with no response (bad middlebox
    * paths can stall after TCP connect, which would otherwise leave the
    * model picker spinning forever). Default 15s. */
@@ -36,7 +54,7 @@ export interface AIServiceDeps {
   streamFlushIntervalMs?: number;
 }
 
-interface ModelCacheEntry {
+interface CachedModelList {
   at: number;
   models: ModelInfo[];
 }
@@ -61,18 +79,27 @@ export class AIService implements AIServiceContract {
   private readonly adapter: OpenAICompatibleAdapter;
   private readonly now: () => number;
   private readonly modelCacheTtlMs: number;
+  private readonly modelRefreshBackoffMs: number;
   private readonly modelsTimeoutMs: number;
   private readonly streamFlushIntervalMs: number;
-  private readonly modelCache = new Map<string, ModelCacheEntry>();
+  /** L1 in-memory model lists; hydrated lazily from the persistent cache (L2). */
+  private readonly modelCache = new Map<string, CachedModelList>();
+  /** Profiles whose L2 entry was already consulted this process. */
+  private readonly modelPersistentLoaded = new Set<string>();
   /** In-flight /models fetches per profile, so concurrent callers
    * (prefetch + picker open) share one gateway request. */
   private readonly modelInflight = new Map<string, Promise<ModelInfo[]>>();
+  /** Last failed refresh per profile; suppresses background retries during backoff. */
+  private readonly modelLastFailureAt = new Map<string, number>();
+  /** Bumped on profile deletion so an in-flight fetch cannot resurrect its cache. */
+  private readonly modelCacheEpochs = new Map<string, number>();
 
   constructor(private readonly deps: AIServiceDeps) {
     this.fetchFn = deps.fetchFn ?? globalThis.fetch.bind(globalThis);
     this.adapter = deps.adapter ?? new OpenAICompatibleAdapter();
     this.now = deps.now ?? Date.now;
     this.modelCacheTtlMs = deps.modelCacheTtlMs ?? 5 * 60 * 1000;
+    this.modelRefreshBackoffMs = deps.modelRefreshBackoffMs ?? 60_000;
     this.modelsTimeoutMs = deps.modelsTimeoutMs ?? 15_000;
     this.streamFlushIntervalMs = deps.streamFlushIntervalMs ?? 75;
   }
@@ -106,19 +133,118 @@ export class AIService implements AIServiceContract {
       await this.deps.secureStore.deleteItemAsync(target.apiKeyRef);
     }
     this.modelCache.delete(id);
+    this.modelPersistentLoaded.delete(id);
+    this.modelLastFailureAt.delete(id);
+    this.modelInflight.delete(id);
+    this.modelCacheEpochs.set(id, (this.modelCacheEpochs.get(id) ?? 0) + 1);
+    if (this.deps.modelCache) {
+      try {
+        await this.deps.modelCache.removeModelCache(id);
+      } catch (error) {
+        console.warn(
+          `[AIService] failed to remove cached models for profile ${id}: ${errorMessage(error)}`,
+        );
+      }
+    }
   }
 
   async listModels(profileId?: string): Promise<ModelInfo[]> {
     const profile = await this.resolveProfile(profileId);
-    const cached = this.modelCache.get(profile.id);
-    if (cached && this.now() - cached.at < this.modelCacheTtlMs) {
+    const cached = await this.getCachedModels(profile.id);
+    if (cached) {
+      // Stale-while-revalidate: serve what we have now (overseas gateways
+      // can take seconds) and refresh behind it. No cache at all still
+      // fetches up front below, preserving the old error/timeout surface.
+      if (this.now() - cached.at >= this.modelCacheTtlMs) {
+        this.triggerBackgroundRefresh(profile);
+      }
       return cached.models;
     }
+    return this.fetchModelsDeduped(profile);
+  }
+
+  async refreshModels(
+    profileId?: string,
+    options?: RefreshModelsOptions,
+  ): Promise<ModelInfo[]> {
+    const profile = await this.resolveProfile(profileId);
     const inflight = this.modelInflight.get(profile.id);
     if (inflight) {
       return inflight;
     }
-    const request = this.fetchModels(profile);
+    if (!options?.force) {
+      const cached = await this.getCachedModels(profile.id);
+      if (cached) {
+        if (this.now() - cached.at < this.modelCacheTtlMs) {
+          return cached.models;
+        }
+        if (this.isInBackoff(profile.id)) {
+          return cached.models;
+        }
+      }
+    }
+    return this.fetchModelsDeduped(profile);
+  }
+
+  private async getCachedModels(
+    profileId: string,
+  ): Promise<CachedModelList | null> {
+    const memory = this.modelCache.get(profileId);
+    if (memory) {
+      return memory;
+    }
+    if (!this.deps.modelCache || this.modelPersistentLoaded.has(profileId)) {
+      return null;
+    }
+    this.modelPersistentLoaded.add(profileId);
+    try {
+      const entry = await this.deps.modelCache.getModelCache(profileId);
+      if (!entry || !Array.isArray(entry.models)) {
+        return null;
+      }
+      const cached: CachedModelList = { at: entry.fetchedAt, models: entry.models };
+      this.modelCache.set(profileId, cached);
+      return cached;
+    } catch (error) {
+      console.warn(
+        `[AIService] failed to load cached models for profile ${profileId}: ${errorMessage(error)}`,
+      );
+      return null;
+    }
+  }
+
+  private isInBackoff(profileId: string): boolean {
+    const failedAt = this.modelLastFailureAt.get(profileId);
+    return (
+      failedAt !== undefined && this.now() - failedAt < this.modelRefreshBackoffMs
+    );
+  }
+
+  private triggerBackgroundRefresh(profile: GatewayProfile): void {
+    if (this.modelInflight.has(profile.id) || this.isInBackoff(profile.id)) {
+      return;
+    }
+    void this.fetchModelsDeduped(profile).catch(() => undefined);
+  }
+
+  private async fetchModelsDeduped(
+    profile: GatewayProfile,
+  ): Promise<ModelInfo[]> {
+    const inflight = this.modelInflight.get(profile.id);
+    if (inflight) {
+      return inflight;
+    }
+    const epoch = this.modelCacheEpochs.get(profile.id) ?? 0;
+    const request = this.fetchModels(profile, epoch).then(
+      (models) => {
+        this.modelLastFailureAt.delete(profile.id);
+        return models;
+      },
+      (error: unknown) => {
+        this.modelLastFailureAt.set(profile.id, this.now());
+        throw error;
+      },
+    );
     this.modelInflight.set(profile.id, request);
     try {
       return await request;
@@ -129,7 +255,10 @@ export class AIService implements AIServiceContract {
     }
   }
 
-  private async fetchModels(profile: GatewayProfile): Promise<ModelInfo[]> {
+  private async fetchModels(
+    profile: GatewayProfile,
+    epoch: number,
+  ): Promise<ModelInfo[]> {
     const apiKey = await this.requireApiKey(profile);
     const spec = this.adapter.buildModelsRequest(profile, apiKey);
     const controller = new AbortController();
@@ -180,14 +309,35 @@ export class AIService implements AIServiceContract {
         }
       }
     }
-    this.modelCache.set(profile.id, { at: this.now(), models });
+    // A fetch started before its profile was deleted must not resurrect
+    // the cache (epoch bumped by deleteProfile); the caller still gets
+    // the parsed list either way.
+    if ((this.modelCacheEpochs.get(profile.id) ?? 0) === epoch) {
+      const fetchedAt = this.now();
+      this.modelCache.set(profile.id, { at: fetchedAt, models });
+      this.modelPersistentLoaded.add(profile.id);
+      if (this.deps.modelCache) {
+        try {
+          await this.deps.modelCache.saveModelCache(profile.id, {
+            fetchedAt,
+            models,
+          });
+        } catch (error) {
+          console.warn(
+            `[AIService] failed to persist cached models for profile ${profile.id}: ${errorMessage(error)}`,
+          );
+        }
+      }
+    }
     return models;
   }
 
   async testConnection(profileId?: string): Promise<TestConnectionResult> {
     const startedAt = this.now();
     try {
-      await this.listModels(profileId);
+      // Force: a stale-while-revalidate listModels could report success
+      // from cache while the gateway is actually unreachable.
+      await this.refreshModels(profileId, { force: true });
       return { ok: true, latencyMs: Math.max(0, this.now() - startedAt) };
     } catch (error) {
       return { ok: false, error: errorMessage(error) };

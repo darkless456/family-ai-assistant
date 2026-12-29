@@ -52,9 +52,35 @@ export interface TestConnectionResult {
   error?: string;
 }
 
+export interface RefreshModelsOptions {
+  /**
+   * Bypass the fresh-cache window (and any background-refresh backoff)
+   * and fetch `/models` now. An identical in-flight request is still
+   * joined rather than duplicated.
+   */
+  force?: boolean;
+}
+
 /** Plugin-facing AI capability. Never exposes API keys. */
 export interface AIServiceContract {
+  /**
+   * Models for a profile, stale-while-revalidate: a cached list (fresh
+   * or stale) resolves immediately while a stale entry refreshes in the
+   * background. With no cache at all this fetches and can reject.
+   */
   listModels(profileId?: string): Promise<ModelInfo[]>;
+  /**
+   * Awaited model refresh for callers that need the fresh list (picker
+   * convergence after showing cached models, manual refresh, connection
+   * tests). Without `force`, a fresh cache resolves instantly and a
+   * recently-failed background refresh yields the stale list instead of
+   * hammering the gateway; `force` always fetches. Rejects on failure —
+   * callers with a list already on screen keep showing it.
+   */
+  refreshModels(
+    profileId?: string,
+    options?: RefreshModelsOptions,
+  ): Promise<ModelInfo[]>;
   streamChat(
     input: StreamChatInput,
     callbacks?: StreamChatCallbacks,

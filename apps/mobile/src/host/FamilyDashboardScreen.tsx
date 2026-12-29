@@ -50,6 +50,8 @@ export interface FamilyDashboardScreenProps {
   bottomContentInset: number;
   /** Host decides routing: the chat plugin switches tabs, others push. */
   onOpenPlugin: (pluginId: string) => void;
+  /** Opens the model gateway configuration (chat plugin settings page). */
+  onOpenGatewaySettings?: () => void;
 }
 
 /**
@@ -64,6 +66,7 @@ export function FamilyDashboardScreen({
   gatewayCount,
   bottomContentInset,
   onOpenPlugin,
+  onOpenGatewaySettings,
 }: FamilyDashboardScreenProps) {
   const theme = useTheme();
 
@@ -135,6 +138,35 @@ export function FamilyDashboardScreen({
             ) : null}
             {gatewayGuidance ? (
               <Text style={styles.message}>{gatewayGuidance}</Text>
+            ) : null}
+            {onOpenGatewaySettings ? (
+              <Section
+                card
+                title="AI 网关"
+                style={{ marginTop: theme.spacing.lg }}
+              >
+                <ListRow
+                  title="模型网关配置"
+                  subtitle={
+                    gatewayCount === null
+                      ? '正在读取网关配置…'
+                      : gatewayCount > 0
+                        ? `已配置 ${gatewayCount} 个 AI 网关，点击设置默认模型`
+                        : '尚未配置 AI 网关，点击查看配置引导'
+                  }
+                  accessibilityLabel="打开模型网关配置"
+                  leading={
+                    <IconWell backgroundColor={theme.color.accent.wash}>
+                      <AppIcon
+                        name="sliders-horizontal"
+                        size={20}
+                        color={theme.color.accent.ink}
+                      />
+                    </IconWell>
+                  }
+                  onPress={onOpenGatewaySettings}
+                />
+              </Section>
             ) : null}
             <Section
               title="家庭看板"

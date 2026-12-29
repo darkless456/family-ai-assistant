@@ -11,6 +11,7 @@ import {
 import type {
   GatewayProfile,
   ModelInfo,
+  RefreshModelsOptions,
   ThinkingLevel,
 } from '@family-ai/plugin-sdk';
 import {
@@ -40,6 +41,10 @@ export interface ModelPickerSheetProps {
   profiles: readonly GatewayProfile[];
   selection: SelectionState;
   loadModels: (profileId: string) => Promise<ModelInfo[]>;
+  refreshModels: (
+    profileId: string,
+    options?: RefreshModelsOptions,
+  ) => Promise<ModelInfo[]>;
   onConfirm: (selection: SelectionState) => void;
   onClose: () => void;
 }
@@ -55,6 +60,7 @@ export function ModelPickerSheet({
   profiles,
   selection,
   loadModels,
+  refreshModels,
   onConfirm,
   onClose,
 }: ModelPickerSheetProps) {
@@ -77,6 +83,9 @@ export function ModelPickerSheet({
   const [search, setSearch] = useState('');
   const [pickerNotice, setPickerNotice] = useState<string | null>(null);
   const [reloadTick, setReloadTick] = useState(0);
+  // reloadTick only moves on explicit retry/manual refresh, so a tick
+  // newer than the last effect run means that run must force-fetch.
+  const lastReloadTickRef = useRef(0);
 
   // Fresh draft on the closed -> open transition only (design §5.3
   // normalization); later parent selection changes must not wipe edits.
@@ -111,18 +120,34 @@ export function ModelPickerSheet({
     }
     setLoading(true);
     setLoadError(null);
+    const force = reloadTick > lastReloadTickRef.current;
+    lastReloadTickRef.current = reloadTick;
     loadModels(profileId)
-      .then((loaded) => {
+      .then(async (loaded) => {
+        if (cancelled) {
+          return;
+        }
+        loadedProfileRef.current = profileId;
+        setModels(loaded);
+        // listModels may have answered instantly from (stale) cache
+        // while the host revalidates in the background; refreshModels
+        // joins that same request (or fetches when stale, or returns
+        // the fresh cache) so the open sheet converges on the fresh
+        // list with no second network call. Retry/manual runs force.
+        const fresh = await refreshModels(
+          profileId,
+          force ? { force: true } : undefined,
+        );
         if (!cancelled) {
           loadedProfileRef.current = profileId;
-          setModels(loaded);
+          setModels(fresh);
         }
       })
       .catch((error: unknown) => {
         if (!cancelled) {
-          // A failed refresh keeps the stale list on screen; only a
-          // profile with nothing loaded yet falls back to the error
-          // state.
+          // A failed refresh keeps the stale list on screen (Phase A
+          // already landed it above); only a profile with nothing
+          // loaded yet falls back to the error state.
           if (loadedProfileRef.current !== profileId) {
             setModels([]);
           }
@@ -137,7 +162,7 @@ export function ModelPickerSheet({
     return () => {
       cancelled = true;
     };
-  }, [visible, profileId, loadModels, reloadTick]);
+  }, [visible, profileId, loadModels, refreshModels, reloadTick]);
 
   const filteredModels = useMemo(() => {
     const keyword = search.trim().toLowerCase();

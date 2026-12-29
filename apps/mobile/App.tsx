@@ -153,7 +153,14 @@ function PluginSettingsHost({
     <Screen
       header={
         <AppBar
-          title={`${plugin.manifest.name}设置`}
+          // The chat plugin's settings page hosts the app-wide gateway
+          // defaults, so its title names that scope instead of the
+          // plugin; other plugins keep the generic "<name>设置".
+          title={
+            pluginId === CHAT_PLUGIN_ID
+              ? '模型网关配置'
+              : `${plugin.manifest.name}设置`
+          }
           leading={
             <IconButton
               variant="well"
@@ -353,6 +360,12 @@ function HostShell() {
                 gatewayCount={gatewayCount}
                 bottomContentInset={tabBarReserve}
                 onOpenPlugin={openPlugin}
+                onOpenGatewaySettings={() =>
+                  setSecondary({
+                    kind: 'pluginSettings',
+                    pluginId: CHAT_PLUGIN_ID,
+                  })
+                }
               />,
             )}
             {mountedTabs.chat

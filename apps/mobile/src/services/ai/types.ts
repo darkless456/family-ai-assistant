@@ -8,6 +8,7 @@ export type {
   ChatRole,
   ContentPart,
   ModelInfo,
+  RefreshModelsOptions,
   StreamChatCallbacks,
   StreamChatInput,
   StreamChatResult,

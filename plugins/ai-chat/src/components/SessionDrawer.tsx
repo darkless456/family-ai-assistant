@@ -31,20 +31,22 @@ export interface SessionDrawerProps {
   onSelect: (sessionId: string) => void;
   onNew: () => void;
   onDelete: (sessionId: string) => void;
-  onOpenSettings: () => void;
 }
 
 /**
- * Session list drawer with new/delete/settings entries (design §4).
+ * Session list drawer with new/delete entries (design §4). Global
+ * model settings are not linked from here: they live on the host AI
+ * gateway entries (family dashboard + My tab) to avoid a duplicate
+ * copy inside the chat page; the header picker covers per-session
+ * model choice.
  *
  * Layout mirrors the chat page itself: a raised `page` panel (one
  * level above the canvas chat ground behind the scrim) with grey
  * `ListRow` cells, sheet-radius rounded edge with floating elevation,
  * a primary "新建会话" action (same filled accent as the composer's
- * 发送), the voice-wash empty state from the chat landing, and 设置
- * pinned to the footer above a hairline. As a Modal it renders outside
- * `Screen`, so it clears the system bars via `useSafeInsets` instead
- * of sliding under the status bar.
+ * 发送), and the voice-wash empty state from the chat landing. As a
+ * Modal it renders outside `Screen`, so it clears the system bars via
+ * `useSafeInsets` instead of sliding under the status bar.
  */
 export function SessionDrawer({
   visible,
@@ -55,7 +57,6 @@ export function SessionDrawer({
   onSelect,
   onNew,
   onDelete,
-  onOpenSettings,
 }: SessionDrawerProps) {
   const theme = useTheme();
   const insets = useSafeInsets();
@@ -109,12 +110,6 @@ export function SessionDrawer({
       height: theme.control.minTouchTarget,
       alignItems: 'center',
       justifyContent: 'center',
-    },
-    footer: {
-      borderTopWidth: 1,
-      borderTopColor: theme.color.border.subtle,
-      paddingTop: theme.spacing.sm,
-      marginTop: theme.spacing.sm,
     },
   });
 
@@ -221,25 +216,6 @@ export function SessionDrawer({
               </ScrollView>
             </>
           )}
-          <View style={styles.footer}>
-            <ListRow
-              title="设置"
-              hideChevron
-              leading={
-                <IconWell backgroundColor={theme.color.surface.inset} size={32}>
-                  <AppIcon
-                    name="settings"
-                    size={18}
-                    color={theme.color.text.secondary}
-                  />
-                </IconWell>
-              }
-              onPress={() => {
-                onClose();
-                onOpenSettings();
-              }}
-            />
-          </View>
         </View>
         <Pressable
           accessibilityRole="button"

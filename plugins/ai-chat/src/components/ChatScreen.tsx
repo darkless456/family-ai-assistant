@@ -2,7 +2,6 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   FlatList,
   KeyboardAvoidingView,
-  Modal,
   Platform,
   Pressable,
   StyleSheet,
@@ -11,10 +10,8 @@ import {
 } from 'react-native';
 
 import {
-  AppBar,
   AppIcon,
   Banner,
-  Button,
   EmptyState,
   IconButton,
   IconWell,
@@ -35,7 +32,6 @@ import { Composer } from './Composer';
 import { MessageBubble } from './MessageBubble';
 import { ModelPickerSheet } from './ModelPickerSheet';
 import { SessionDrawer } from './SessionDrawer';
-import { SettingsBody } from './SettingsScreen';
 
 /** Chat page (`route` slot, design §4): header + inverted list + composer. */
 export function ChatScreen(props: RouteSlotProps) {
@@ -45,7 +41,6 @@ export function ChatScreen(props: RouteSlotProps) {
 
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
   const [attachHint, setAttachHint] = useState<string | null>(null);
 
   // Send-time profile validation failure opens the picker (design §5.3).
@@ -308,7 +303,6 @@ export function ChatScreen(props: RouteSlotProps) {
         onSelect={(sessionId) => void chat.selectSession(sessionId)}
         onNew={() => chat.newSession()}
         onDelete={(sessionId) => void chat.deleteSession(sessionId)}
-        onOpenSettings={() => setSettingsOpen(true)}
       />
 
       <ModelPickerSheet
@@ -316,32 +310,11 @@ export function ChatScreen(props: RouteSlotProps) {
         profiles={chat.profiles}
         selection={chat.selection}
         loadModels={chat.loadModels}
+        refreshModels={chat.refreshModels}
         onConfirm={(next) => chat.updateSelection(next)}
         onClose={() => setPickerOpen(false)}
       />
 
-      <Modal
-        visible={settingsOpen}
-        animationType="slide"
-        onRequestClose={() => setSettingsOpen(false)}
-      >
-        <Screen
-          header={
-            <AppBar
-              title="聊天设置"
-              trailing={
-                <Button
-                  title="完成"
-                  variant="ghost"
-                  onPress={() => setSettingsOpen(false)}
-                />
-              }
-            />
-          }
-        >
-          <SettingsBody chat={chat} />
-        </Screen>
-      </Modal>
     </Screen>
   );
 }

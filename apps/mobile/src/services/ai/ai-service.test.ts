@@ -1,8 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import type { GatewayProfile } from '@family-ai/plugin-sdk';
+import type { GatewayProfile, ModelInfo } from '@family-ai/plugin-sdk';
 
-import { AIService, type GatewayProfileRepository } from './ai-service';
+import {
+  AIService,
+  type GatewayModelCacheRepository,
+  type GatewayProfileRepository,
+} from './ai-service';
 import { AiGatewayError, AiServiceError } from './types';
 import type { SecureStoreAdapter } from '../storage/types';
 
@@ -99,9 +103,43 @@ interface FullHarness {
   secrets: Map<string, string>;
 }
 
+function makeModelCacheRepo(
+  seed: Record<string, { fetchedAt: number; models: ModelInfo[] }> = {},
+) {
+  const store = new Map<string, { fetchedAt: number; models: ModelInfo[] }>(
+    Object.entries(seed).map(([id, entry]) => [
+      id,
+      { fetchedAt: entry.fetchedAt, models: [...entry.models] },
+    ]),
+  );
+  const repo: GatewayModelCacheRepository = {
+    getModelCache: async (profileId) => {
+      const entry = store.get(profileId);
+      return entry
+        ? { fetchedAt: entry.fetchedAt, models: [...entry.models] }
+        : null;
+    },
+    saveModelCache: async (profileId, entry) => {
+      store.set(profileId, {
+        fetchedAt: entry.fetchedAt,
+        models: [...entry.models],
+      });
+    },
+    removeModelCache: async (profileId) => {
+      store.delete(profileId);
+    },
+  };
+  return { store, repo };
+}
+
 function makeFullService(
   fetchFn: typeof fetch,
-  opts: { apiKey?: string | null; now?: () => number } = {},
+  opts: {
+    apiKey?: string | null;
+    now?: () => number;
+    modelCache?: GatewayModelCacheRepository;
+    modelRefreshBackoffMs?: number;
+  } = {},
 ): FullHarness {
   const profiles: GatewayProfile[] = [{ ...PROFILE }];
   const secrets = new Map<string, string>();
@@ -136,6 +174,10 @@ function makeFullService(
     now: opts.now,
     modelsTimeoutMs: 1_000,
     streamFlushIntervalMs: 0,
+    ...(opts.modelCache ? { modelCache: opts.modelCache } : {}),
+    ...(opts.modelRefreshBackoffMs !== undefined
+      ? { modelRefreshBackoffMs: opts.modelRefreshBackoffMs }
+      : {}),
   });
   return { service, profiles, secrets };
 }
@@ -192,7 +234,7 @@ describe('AIService.createProfile/deleteProfile', () => {
 });
 
 describe('AIService.listModels resolution and caching', () => {
-  it('serves the cache within the TTL and refetches after it', async () => {
+  it('serves the cache within the TTL and revalidates stale entries in the background', async () => {
     let now = 1_000_000;
     const fetchFn = okModelsFetch();
     const { service } = makeFullService(fetchFn, { now: () => now });
@@ -202,7 +244,14 @@ describe('AIService.listModels resolution and caching', () => {
     expect(fetchFn).toHaveBeenCalledTimes(1);
 
     now += 5 * 60 * 1000 + 1;
-    await service.listModels(PROFILE.id);
+    // SWR: the stale list resolves immediately; the refresh runs behind it.
+    await expect(service.listModels(PROFILE.id)).resolves.toEqual([
+      { id: 'model-a' },
+    ]);
+    // refreshModels joins the background request (or reads the renewed cache).
+    await expect(service.refreshModels(PROFILE.id)).resolves.toEqual([
+      { id: 'model-a' },
+    ]);
     expect(fetchFn).toHaveBeenCalledTimes(2);
   });
 
@@ -258,6 +307,148 @@ describe('AIService.listModels resolution and caching', () => {
     expect(error).toBeInstanceOf(AiGatewayError);
     expect((error as AiGatewayError).status).toBe(401);
     expect((error as AiGatewayError).body).toContain('invalid api key');
+  });
+});
+
+describe('AIService persistent stale-while-revalidate model cache', () => {
+  it('hydrates from the persistent cache across instances and persists the revalidation', async () => {
+    const now = 1_000_000;
+    const { store, repo } = makeModelCacheRepo({
+      [PROFILE.id]: { fetchedAt: now - 10 * 60 * 1000, models: [{ id: 'old' }] },
+    });
+    const fetchFn = okModelsFetch([{ id: 'new' }]);
+    const { service } = makeFullService(fetchFn, {
+      now: () => now,
+      modelCache: repo,
+    });
+
+    // Stale persistent entry: served instantly, refreshed behind it.
+    await expect(service.listModels(PROFILE.id)).resolves.toEqual([{ id: 'old' }]);
+    await expect(service.refreshModels(PROFILE.id)).resolves.toEqual([
+      { id: 'new' },
+    ]);
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+    expect(store.get(PROFILE.id)).toEqual({
+      fetchedAt: now,
+      models: [{ id: 'new' }],
+    });
+  });
+
+  it('refreshModels without force respects the fresh window; force bypasses it', async () => {
+    const now = 1_000_000;
+    const fetchFn = okModelsFetch();
+    const { service } = makeFullService(fetchFn, { now: () => now });
+
+    await service.listModels(PROFILE.id);
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+    await service.refreshModels(PROFILE.id);
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+    await service.refreshModels(PROFILE.id, { force: true });
+    expect(fetchFn).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps the stale list when refreshing fails, backs off, and lets force retry', async () => {
+    const now = 1_000_000;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const fetchFn = vi.fn(async () => {
+      await gate;
+      throw new Error('gateway down');
+    }) as unknown as typeof fetch;
+    const { repo } = makeModelCacheRepo({
+      [PROFILE.id]: { fetchedAt: now - 10 * 60 * 1000, models: [{ id: 'old' }] },
+    });
+    const { service } = makeFullService(fetchFn, {
+      now: () => now,
+      modelCache: repo,
+      modelRefreshBackoffMs: 60_000,
+    });
+
+    // Stale list resolves immediately; the background refresh is gated.
+    await expect(service.listModels(PROFILE.id)).resolves.toEqual([{ id: 'old' }]);
+    const joined = service.refreshModels(PROFILE.id);
+    release();
+    await expect(joined).rejects.toThrow('gateway down');
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+
+    // Backoff: reopening the picker must not hammer the gateway again.
+    await expect(service.listModels(PROFILE.id)).resolves.toEqual([{ id: 'old' }]);
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+
+    // Manual force bypasses backoff; the stale list survives the failure.
+    await expect(
+      service.refreshModels(PROFILE.id, { force: true }),
+    ).rejects.toThrow('gateway down');
+    expect(fetchFn).toHaveBeenCalledTimes(2);
+    await expect(service.listModels(PROFILE.id)).resolves.toEqual([{ id: 'old' }]);
+  });
+
+  it('deleteProfile removes the persistent entry', async () => {
+    const now = 1_000_000;
+    const { store, repo } = makeModelCacheRepo({
+      [PROFILE.id]: { fetchedAt: now, models: [{ id: 'model-a' }] },
+    });
+    const fetchFn = okModelsFetch();
+    const { service } = makeFullService(fetchFn, {
+      now: () => now,
+      modelCache: repo,
+    });
+
+    await service.listModels(PROFILE.id); // hydrates the fresh entry, no fetch
+    expect(fetchFn).not.toHaveBeenCalled();
+    await service.deleteProfile(PROFILE.id);
+    expect(store.has(PROFILE.id)).toBe(false);
+  });
+
+  it('a fetch completing after deleteProfile does not resurrect the cache', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const fetchFn = vi.fn(async () => {
+      await gate;
+      return { ok: true, json: async () => ({ data: [{ id: 'model-a' }] }) };
+    }) as unknown as typeof fetch;
+    const { store, repo } = makeModelCacheRepo();
+    const { service, profiles, secrets } = makeFullService(fetchFn, {
+      modelCache: repo,
+    });
+
+    const pending = service.listModels(PROFILE.id);
+    await vi.waitFor(() => expect(fetchFn).toHaveBeenCalledTimes(1));
+    await service.deleteProfile(PROFILE.id);
+    release();
+    await expect(pending).resolves.toEqual([{ id: 'model-a' }]);
+    expect(store.has(PROFILE.id)).toBe(false);
+
+    // Re-adding a profile with the same id must refetch, not serve cache.
+    profiles.push({ ...PROFILE });
+    secrets.set(PROFILE.apiKeyRef, 'sk-test');
+    await service.listModels(PROFILE.id);
+    expect(fetchFn).toHaveBeenCalledTimes(2);
+    expect(store.get(PROFILE.id)?.models).toEqual([{ id: 'model-a' }]);
+  });
+
+  it('testConnection bypasses a fresh cache instead of reporting stale success', async () => {
+    const now = 1_000_000;
+    const { repo } = makeModelCacheRepo({
+      [PROFILE.id]: { fetchedAt: now, models: [{ id: 'old' }] },
+    });
+    const fetchFn = okModelsFetch([{ id: 'new' }]);
+    const { service } = makeFullService(fetchFn, {
+      now: () => now,
+      modelCache: repo,
+    });
+
+    await expect(service.listModels(PROFILE.id)).resolves.toEqual([{ id: 'old' }]);
+    expect(fetchFn).not.toHaveBeenCalled();
+    await expect(service.testConnection(PROFILE.id)).resolves.toEqual({
+      ok: true,
+      latencyMs: 0,
+    });
+    expect(fetchFn).toHaveBeenCalledTimes(1);
   });
 });
 

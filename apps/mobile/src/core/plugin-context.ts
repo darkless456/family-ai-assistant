@@ -60,6 +60,10 @@ export function createPluginContext(
       assert('ai.use');
       return services.ai.listModels(profileId);
     },
+    refreshModels: (profileId, options) => {
+      assert('ai.use');
+      return services.ai.refreshModels(profileId, options);
+    },
     streamChat: (input, callbacks) => {
       assert('ai.use');
       return services.ai.streamChat(input, callbacks);
