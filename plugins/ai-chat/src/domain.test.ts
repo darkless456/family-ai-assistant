@@ -1,22 +1,33 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  AUTO_RETRY_BASE_DELAY_MS,
+  AUTO_RETRY_MAX_DELAY_MS,
+  MAX_AUTO_RETRIES,
+  MESSAGE_STATUS_LABELS,
   THINKING_LABELS,
   THINKING_LEVELS,
   THINKING_TIPS,
   buildHistory,
+  buildMessageMeta,
   cleanGeneratedTitle,
   createId,
   firstProfileId,
   formatSessionListTime,
+  getAutoRetryDelayMs,
   isProfileAvailable,
+  isRetryableError,
   isThinkingLevel,
   makeTitle,
   mergeSettings,
   normalizeErrorMessage,
   normalizeSelectionForPicker,
+  resetMessageForRetry,
   resolveSelectionFallback,
+  retryTargetIdForMessage,
   shortModelName,
+  shouldRenderMessageBubble,
+  shouldShowRetryButton,
   upsertSession,
 } from './domain';
 import type { ChatStoredMessage, SelectionState } from './types';
@@ -292,5 +303,252 @@ describe('misc helpers', () => {
     expect(normalizeErrorMessage(null)).toBe('生成失败，请重试');
     expect(normalizeErrorMessage('x'.repeat(20), 5)).toBe('xxxxx…');
     expect(normalizeErrorMessage('短', 300)).toBe('短');
+  });
+});
+
+describe('auto-retry delay', () => {
+  it('escalates 1s/2s/4s and caps at the maximum', () => {
+    expect(MAX_AUTO_RETRIES).toBe(3);
+    expect(AUTO_RETRY_BASE_DELAY_MS).toBe(1000);
+    expect(AUTO_RETRY_MAX_DELAY_MS).toBe(8000);
+    expect(getAutoRetryDelayMs(1)).toBe(1000);
+    expect(getAutoRetryDelayMs(2)).toBe(2000);
+    expect(getAutoRetryDelayMs(3)).toBe(4000);
+    expect(getAutoRetryDelayMs(4)).toBe(8000);
+    expect(getAutoRetryDelayMs(10)).toBe(8000);
+  });
+
+  it('treats zero/negative/fractional retry numbers as the first retry', () => {
+    expect(getAutoRetryDelayMs(0)).toBe(1000);
+    expect(getAutoRetryDelayMs(-2)).toBe(1000);
+    expect(getAutoRetryDelayMs(1.9)).toBe(1000);
+    expect(getAutoRetryDelayMs(2.5)).toBe(2000);
+  });
+});
+
+describe('isRetryableError', () => {
+  it('retries transient network/stream failures', () => {
+    expect(isRetryableError(new TypeError('Network request failed'))).toBe(true);
+    expect(isRetryableError(new Error('socket hang up'))).toBe(true);
+    expect(isRetryableError(new Error('fetch failed'))).toBe(true);
+    expect(
+      isRetryableError(
+        Object.assign(new Error('stream broke'), { code: 'stream_error' }),
+      ),
+    ).toBe(true);
+  });
+
+  it('retries retryable HTTP statuses from the status field or message', () => {
+    for (const status of [408, 409, 425, 429, 500, 502, 503]) {
+      expect(
+        isRetryableError(Object.assign(new Error('x'), { status })),
+      ).toBe(true);
+      expect(
+        isRetryableError(
+          new Error(`Gateway request failed with HTTP ${status}: body`),
+        ),
+      ).toBe(true);
+    }
+  });
+
+  it('does not retry deterministic 4xx failures', () => {
+    for (const status of [400, 401, 403, 404, 422]) {
+      expect(
+        isRetryableError(Object.assign(new Error('x'), { status })),
+      ).toBe(false);
+      expect(
+        isRetryableError(
+          new Error(`Gateway request failed with HTTP ${status}: body`),
+        ),
+      ).toBe(false);
+    }
+  });
+
+  it('does not retry missing-key, unknown-profile, auth or abort errors', () => {
+    expect(
+      isRetryableError(
+        Object.assign(new Error('API key missing'), {
+          code: 'missing_api_key',
+        }),
+      ),
+    ).toBe(false);
+    expect(
+      isRetryableError(
+        Object.assign(new Error('aborted'), { code: 'aborted' }),
+      ),
+    ).toBe(false);
+    expect(isRetryableError(new Error('API key missing for gateway'))).toBe(
+      false,
+    );
+    expect(isRetryableError(new Error('Gateway profile not found: p1'))).toBe(
+      false,
+    );
+    expect(isRetryableError(new Error('No gateway profile configured'))).toBe(
+      false,
+    );
+    expect(isRetryableError(new Error('401 Unauthorized'))).toBe(false);
+    const abort = new Error('The operation was aborted');
+    abort.name = 'AbortError';
+    expect(isRetryableError(abort)).toBe(false);
+  });
+});
+
+describe('message presentation decisions', () => {
+  it('builds meta parts for assistant messages only', () => {
+    expect(buildMessageMeta(msg({ role: 'user' }))).toEqual([]);
+    expect(
+      buildMessageMeta(
+        msg({
+          role: 'assistant',
+          status: 'done',
+          modelId: 'deepseek/deepseek-v4',
+          thinkingLevel: 'high',
+        }),
+      ),
+    ).toEqual(['deepseek-v4', '高', '已完成']);
+    expect(
+      buildMessageMeta(msg({ role: 'assistant', status: 'streaming' })),
+    ).toEqual(['生成中']);
+  });
+
+  it('includes the retry count in meta only when retries happened', () => {
+    expect(
+      buildMessageMeta(
+        msg({ role: 'assistant', status: 'error', retryCount: 3 }),
+      ),
+    ).toEqual(['失败', '重试 3 次']);
+    expect(
+      buildMessageMeta(
+        msg({ role: 'assistant', status: 'error', retryCount: 0 }),
+      ),
+    ).toEqual(['失败']);
+    expect(MESSAGE_STATUS_LABELS.aborted).toBe('已停止');
+  });
+
+  it('renders no bubble for an empty failed/stopped reply', () => {
+    expect(
+      shouldRenderMessageBubble(
+        msg({ role: 'assistant', status: 'error', text: '' }),
+      ),
+    ).toBe(false);
+    expect(
+      shouldRenderMessageBubble(
+        msg({ role: 'assistant', status: 'aborted', text: '' }),
+      ),
+    ).toBe(false);
+  });
+
+  it('keeps the bubble when a failed reply has partial content', () => {
+    expect(
+      shouldRenderMessageBubble(
+        msg({ role: 'assistant', status: 'error', text: '半截回答' }),
+      ),
+    ).toBe(true);
+    expect(
+      shouldRenderMessageBubble(
+        msg({
+          role: 'assistant',
+          status: 'aborted',
+          text: '',
+          reasoning: '思考了一半',
+        }),
+      ),
+    ).toBe(true);
+  });
+
+  it('always renders user, streaming and done bubbles', () => {
+    expect(shouldRenderMessageBubble(msg({ role: 'user', text: '' }))).toBe(
+      true,
+    );
+    expect(
+      shouldRenderMessageBubble(
+        msg({ role: 'assistant', status: 'streaming', text: '' }),
+      ),
+    ).toBe(true);
+    expect(
+      shouldRenderMessageBubble(
+        msg({ role: 'assistant', status: 'done', text: '' }),
+      ),
+    ).toBe(true);
+  });
+
+  it('shows retry beside the user message only, with a target and handler', () => {
+    const user = msg({ role: 'user' });
+    const assistant = msg({ role: 'assistant', status: 'error' });
+    expect(shouldShowRetryButton(user, assistant.id, true)).toBe(true);
+    expect(shouldShowRetryButton(user, undefined, true)).toBe(false);
+    expect(shouldShowRetryButton(user, '', true)).toBe(false);
+    expect(shouldShowRetryButton(user, assistant.id, false)).toBe(false);
+    // Never beside the assistant placeholder itself.
+    expect(shouldShowRetryButton(assistant, assistant.id, true)).toBe(false);
+  });
+});
+
+describe('retryTargetIdForMessage', () => {
+  const user1 = msg({ role: 'user', text: 'q1' });
+  const failed1 = msg({ role: 'assistant', status: 'error', text: '' });
+  const user2 = msg({ role: 'user', text: 'q2' });
+  const stopped2 = msg({ role: 'assistant', status: 'aborted', text: '' });
+  const user3 = msg({ role: 'user', text: 'q3' });
+  const done3 = msg({ role: 'assistant', status: 'done', text: 'a3' });
+  const messages = [user1, failed1, user2, stopped2, user3, done3];
+
+  it('returns the failed reply id for its user message', () => {
+    expect(retryTargetIdForMessage(messages, user1.id)).toBe(failed1.id);
+    expect(retryTargetIdForMessage(messages, user2.id)).toBe(stopped2.id);
+  });
+
+  it('returns undefined when the reply is done or missing', () => {
+    expect(retryTargetIdForMessage(messages, user3.id)).toBeUndefined();
+    expect(retryTargetIdForMessage(messages, done3.id)).toBeUndefined();
+    expect(retryTargetIdForMessage(messages, 'no-such-id')).toBeUndefined();
+    expect(retryTargetIdForMessage([user1], user1.id)).toBeUndefined();
+  });
+
+  it('returns undefined when the next message is not an assistant reply', () => {
+    expect(
+      retryTargetIdForMessage([user1, user2, failed1], user1.id),
+    ).toBeUndefined();
+  });
+
+  it('keeps an older failed pair badged after later exchanges', () => {
+    // WeChat-style persistence: user1's badge survives user2/user3.
+    expect(retryTargetIdForMessage(messages, user1.id)).toBe(failed1.id);
+  });
+});
+
+describe('resetMessageForRetry', () => {
+  it('resets to a fresh streaming slate with the current selection', () => {
+    const failed = msg({
+      role: 'assistant',
+      status: 'error',
+      text: '半截',
+      reasoning: '思考',
+      error: 'boom',
+      retryCount: 3,
+      finishReason: 'stop',
+      modelId: 'old-model',
+      thinkingLevel: 'low',
+    });
+    const reset = resetMessageForRetry(failed, {
+      profileId: 'p2',
+      modelId: 'new-model',
+      thinkingLevel: 'high',
+    });
+    expect(reset).toEqual({
+      ...failed,
+      text: '',
+      reasoning: undefined,
+      status: 'streaming',
+      error: undefined,
+      retryCount: undefined,
+      finishReason: undefined,
+      modelId: 'new-model',
+      thinkingLevel: 'high',
+    });
+    // Identity fields survive the reset.
+    expect(reset.id).toBe(failed.id);
+    expect(reset.sessionId).toBe(failed.sessionId);
+    expect(reset.createdAt).toBe(failed.createdAt);
   });
 });

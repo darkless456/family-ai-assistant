@@ -23,6 +23,7 @@ import {
 
 import {
   NO_PROFILE_GUIDANCE,
+  retryTargetIdForMessage,
   THINKING_LABELS,
   shortModelName,
 } from '../domain';
@@ -251,12 +252,21 @@ export function ChatScreen(props: RouteSlotProps) {
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="interactive"
           keyExtractor={(message) => message.id}
-        renderItem={({ item }) => (
-          <MessageBubble
-            message={item}
-            onRetry={(messageId) => void chat.retry(messageId)}
-          />
-        )}
+        renderItem={({ item }) => {
+          // A user message whose reply failed/stopped carries the
+          // retry badge beside it (see retryTargetIdForMessage).
+          const retryTargetId = retryTargetIdForMessage(
+            chat.messages,
+            item.id,
+          );
+          return (
+            <MessageBubble
+              message={item}
+              onRetry={(messageId) => void chat.retry(messageId)}
+              retryTargetId={retryTargetId}
+            />
+          );
+        }}
         contentContainerStyle={{ paddingVertical: theme.spacing.sm }}
         // Inverted-list counter-flip is cloned onto the empty element's
         // style/onLayout by VirtualizedList; EmptyState (function comp)

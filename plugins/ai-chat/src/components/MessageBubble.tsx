@@ -9,20 +9,26 @@ import {
 
 import { AppIcon, useTheme } from '@family-ai/shared-ui';
 
-import { THINKING_LABELS, shortModelName } from '../domain';
+import {
+  buildMessageMeta,
+  shouldRenderMessageBubble,
+  shouldShowRetryButton,
+} from '../domain';
 import type { ChatStoredMessage } from '../types';
 
 export interface MessageBubbleProps {
   message: ChatStoredMessage;
   onRetry?: (messageId: string) => void;
+  /**
+   * Id of the failed assistant reply this (user) message is waiting on.
+   * When set, the retry button renders beside this user bubble — the
+   * message that needs (re)sending — WeChat-style, instead of beside
+   * the empty error bubble. ChatScreen sets it for any user message
+   * whose reply ended in error/aborted (the badge persists there,
+   * WeChat-style, until the reply succeeds or is superseded).
+   */
+  retryTargetId?: string;
 }
-
-const STATUS_LABELS: Record<ChatStoredMessage['status'], string> = {
-  streaming: '生成中',
-  done: '已完成',
-  error: '失败',
-  aborted: '已停止',
-};
 
 /**
  * Chat bubble with collapsible reasoning and snapshot meta line (design §6/§7).
@@ -31,9 +37,16 @@ const STATUS_LABELS: Record<ChatStoredMessage['status'], string> = {
  * identity), user messages are pale accent-wash bubbles flush right.
  * Reasoning stays a compact toggle (expanded text hangs off a left
  * rule instead of a nested box); model/thinking/status meta line
- * sits below the assistant card.
+ * sits below the assistant card. A failed/stopped reply carries its
+ * retry affordance beside the originating user bubble (WeChat-style
+ * red badge next to the message that failed to send/receive), not
+ * inside the bubble, so the error text stays readable on its own.
  */
-export function MessageBubble({ message, onRetry }: MessageBubbleProps) {
+export function MessageBubble({
+  message,
+  onRetry,
+  retryTargetId,
+}: MessageBubbleProps) {
   const theme = useTheme();
   const isUser = message.role === 'user';
   const [reasoningExpanded, setReasoningExpanded] = useState(
@@ -58,6 +71,25 @@ export function MessageBubble({ message, onRetry }: MessageBubbleProps) {
     column: {
       flexShrink: 1,
       maxWidth: isUser ? '80%' : '88%',
+    },
+    // Narrower column when the beside-bubble retry button is shown, so
+    // the button keeps its own lane instead of squeezing off-screen.
+    columnWithRetry: {
+      maxWidth: '74%',
+    },
+    // flexGrow keeps this row full-width so the column's percentage
+    // maxWidth resolves against the screen, not a shrink-to-fit parent
+    // (which collapsed short user bubbles to one character per line).
+    messageSideRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      flexGrow: 1,
+      flexShrink: 1,
+    },
+    // User bubbles are right-aligned; reversing puts the retry button
+    // on the bubble's outer (left) side, WeChat-style.
+    messageSideRowUser: {
+      flexDirection: 'row-reverse',
     },
     bubble: {
       borderRadius: theme.radius.bubble,
@@ -117,22 +149,38 @@ export function MessageBubble({ message, onRetry }: MessageBubbleProps) {
       paddingHorizontal: theme.spacing.xs,
       color: theme.color.text.tertiary,
     },
-    errorText: {
-      ...theme.typography.caption,
-      color: theme.color.danger.primary,
-      marginTop: theme.spacing.xs,
-    },
+    // WeChat-style failure affordance beside the bubble: a compact pill
+    // anchored to the card's outer side, vertically centred against it.
     retryButton: {
       flexDirection: 'row',
-      alignSelf: 'flex-start',
       alignItems: 'center',
       gap: theme.spacing.xs,
-      minHeight: 32,
-      marginTop: theme.spacing.sm,
+      minHeight: 36,
+      marginLeft: theme.spacing.sm,
       paddingHorizontal: theme.spacing.sm,
       paddingVertical: theme.spacing.xs,
       borderRadius: theme.radius.pill,
       backgroundColor: theme.color.danger.wash,
+    },
+    // In the reversed (user) row the button sits left of the bubble, so
+    // the gap belongs on its right margin instead of its left.
+    retryButtonUser: {
+      marginLeft: 0,
+      marginRight: theme.spacing.sm,
+    },
+    retryBadge: {
+      width: 20,
+      height: 20,
+      borderRadius: theme.radius.pill,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: theme.color.danger.primary,
+    },
+    retryBadgeText: {
+      ...theme.typography.caption,
+      color: theme.color.danger.onDanger,
+      fontWeight: '700',
+      lineHeight: 20,
     },
     retryText: {
       ...theme.typography.group,
@@ -153,23 +201,28 @@ export function MessageBubble({ message, onRetry }: MessageBubbleProps) {
   // No reasoning yet while streaming: the streaming row says 思考中… instead
   // of reserving an empty reasoning box.
   const showReasoning = !isUser && !!message.reasoning;
+  const showRetry = shouldShowRetryButton(message, retryTargetId, !!onRetry);
+  const showBubble = shouldRenderMessageBubble(message);
   const isThinking =
     message.status === 'streaming' && !message.text && !!message.reasoning;
-  const metaParts: string[] = [];
-  if (!isUser) {
-    if (message.modelId) {
-      metaParts.push(shortModelName(message.modelId));
-    }
-    if (message.thinkingLevel) {
-      metaParts.push(THINKING_LABELS[message.thinkingLevel]);
-    }
-    metaParts.push(STATUS_LABELS[message.status]);
-  }
+  const metaParts = buildMessageMeta(message);
 
   return (
     <View style={styles.row}>
-      <View style={styles.column}>
-        <View style={styles.bubble}>
+      <View
+        style={[
+          styles.messageSideRow,
+          isUser ? styles.messageSideRowUser : undefined,
+        ]}
+      >
+        <View
+          style={[
+            styles.column,
+            showRetry ? styles.columnWithRetry : undefined,
+          ]}
+        >
+          {showBubble ? (
+            <View style={styles.bubble}>
           {showReasoning ? (
             <View style={styles.reasoningWrap}>
               <Pressable
@@ -218,39 +271,40 @@ export function MessageBubble({ message, onRetry }: MessageBubbleProps) {
                 color={theme.color.accent.primary}
               />
               <Text style={styles.streamingText}>
-                {message.reasoning && !message.text ? '思考中…' : '生成中…'}
+                {message.retryCount && message.retryCount > 0
+                  ? `网络不稳定，正在重试（第 ${message.retryCount} 次）…`
+                  : message.reasoning && !message.text
+                    ? '思考中…'
+                    : '生成中…'}
               </Text>
             </View>
           ) : null}
 
-          {!isUser && message.error ? (
-            <Text style={styles.errorText}>{message.error}</Text>
+            </View>
           ) : null}
 
-          {!isUser &&
-          (message.status === 'error' || message.status === 'aborted') &&
-          onRetry ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="重试"
-              onPress={() => onRetry(message.id)}
-              style={({ pressed }) => [
-                styles.retryButton,
-                pressed && styles.pressed,
-              ]}
-            >
-              <AppIcon
-                name="rotate-ccw"
-                size={14}
-                color={theme.color.danger.primary}
-              />
-              <Text style={styles.retryText}>重试</Text>
-            </Pressable>
+          {!isUser && showBubble && metaParts.length > 0 ? (
+            <Text style={styles.meta}>{metaParts.join(' · ')}</Text>
           ) : null}
         </View>
 
-        {!isUser && metaParts.length > 0 ? (
-          <Text style={styles.meta}>{metaParts.join(' · ')}</Text>
+        {showRetry ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="重试"
+            onPress={() => onRetry?.(retryTargetId ?? message.id)}
+            hitSlop={theme.spacing.xs}
+            style={({ pressed }) => [
+              styles.retryButton,
+              isUser && styles.retryButtonUser,
+              pressed && styles.pressed,
+            ]}
+          >
+            <View style={styles.retryBadge}>
+              <Text style={styles.retryBadgeText}>!</Text>
+            </View>
+            <Text style={styles.retryText}>重试</Text>
+          </Pressable>
         ) : null}
       </View>
     </View>

@@ -55,6 +55,185 @@ export const NO_PROFILE_GUIDANCE =
 export const HISTORY_MAX_MESSAGES = 20;
 export const HISTORY_MAX_CHARS = 24_000;
 
+/**
+ * Auto-retry budget for a single assistant reply (the overseas gateway
+ * drops/hangs often enough that the first failure is usually transient):
+ * after the initial attempt, up to this many automatic retries, waiting
+ * 1s / 2s / 4s between attempts. Manual retry (the bubble button) resets
+ * the budget. User-initiated stop is never retried.
+ */
+export const MAX_AUTO_RETRIES = 3;
+export const AUTO_RETRY_BASE_DELAY_MS = 1_000;
+export const AUTO_RETRY_MAX_DELAY_MS = 8_000;
+
+/** Delay before auto-retry number `retryNumber` (1-based): 1s, 2s, 4s, … capped. */
+export function getAutoRetryDelayMs(retryNumber: number): number {
+  const exponent = Math.max(0, Math.floor(retryNumber) - 1);
+  return Math.min(
+    AUTO_RETRY_MAX_DELAY_MS,
+    AUTO_RETRY_BASE_DELAY_MS * 2 ** exponent,
+  );
+}
+
+/**
+ * Whether a `streamChat` failure is worth an automatic retry. The host
+ * error classes are host-internal, so classification duck-types the
+ * `status`/`code` the host error carries and falls back to the HTTP
+ * status embedded in its message (`Gateway request failed with HTTP …`).
+ * Transient failures (network drop, timeout, 408/409/425/429/5xx, stream
+ * errors) retry; deterministic ones (4xx auth/bad-request/not-found,
+ * missing API key, unknown profile, abort) do not — retrying cannot fix
+ * them and only delays the manual-retry/reselect guidance.
+ */
+export function isRetryableError(error: unknown): boolean {
+  if (error instanceof Error && error.name === 'AbortError') {
+    return false;
+  }
+  const record =
+    error !== null && typeof error === 'object'
+      ? (error as { status?: unknown; code?: unknown })
+      : null;
+  if (typeof record?.status === 'number') {
+    const { status } = record;
+    return (
+      status === 408 || status === 409 || status === 425 || status === 429 ||
+      status >= 500
+    );
+  }
+  if (record?.code === 'missing_api_key' || record?.code === 'aborted') {
+    return false;
+  }
+  const message =
+    error instanceof Error
+      ? error.message
+      : typeof error === 'string'
+        ? error
+        : '';
+  const httpStatus = /HTTP (\d{3})/.exec(message);
+  if (httpStatus) {
+    const status = Number(httpStatus[1]);
+    return (
+      status === 408 || status === 409 || status === 425 || status === 429 ||
+      status >= 500
+    );
+  }
+  if (
+    /api key|profile not found|no gateway profile|unauthorized|forbidden/i.test(
+      message,
+    )
+  ) {
+    return false;
+  }
+  // Unknown failures (network TypeError, hung/reset stream, stream_error
+  // payloads) are overwhelmingly transient on an overseas link; the
+  // bounded retry budget keeps a genuinely bad failure cheap to escape
+  // via 停止.
+  return true;
+}
+
+export const MESSAGE_STATUS_LABELS: Record<
+  ChatStoredMessage['status'],
+  string
+> = {
+  streaming: '生成中',
+  done: '已完成',
+  error: '失败',
+  aborted: '已停止',
+};
+
+/**
+ * Meta line parts under an assistant card (model · thinking · status ·
+ * retry count). User messages have no meta line.
+ */
+export function buildMessageMeta(message: ChatStoredMessage): string[] {
+  if (message.role !== 'assistant') {
+    return [];
+  }
+  const parts: string[] = [];
+  if (message.modelId) {
+    parts.push(shortModelName(message.modelId));
+  }
+  if (message.thinkingLevel) {
+    parts.push(THINKING_LABELS[message.thinkingLevel]);
+  }
+  parts.push(MESSAGE_STATUS_LABELS[message.status]);
+  if (message.retryCount && message.retryCount > 0) {
+    parts.push(`重试 ${message.retryCount} 次`);
+  }
+  return parts;
+}
+
+/**
+ * WeChat-style failure rendering: a failed/stopped assistant reply with
+ * no partial content renders no bubble (and no meta line) at all — the
+ * failure is signalled only by the badge beside the user message. A
+ * reply with partial text/reasoning keeps its bubble.
+ */
+export function shouldRenderMessageBubble(
+  message: ChatStoredMessage,
+): boolean {
+  return (
+    message.role === 'user' ||
+    !!message.text ||
+    !!message.reasoning ||
+    (message.status !== 'error' && message.status !== 'aborted')
+  );
+}
+
+/**
+ * The retry button sits beside the user message that needs resending
+ * (identified by `retryTargetId`, the failed reply's id) — never beside
+ * the assistant placeholder — and only when a retry handler exists.
+ */
+export function shouldShowRetryButton(
+  message: ChatStoredMessage,
+  retryTargetId: string | undefined,
+  hasRetryHandler: boolean,
+): boolean {
+  return message.role === 'user' && !!retryTargetId && hasRetryHandler;
+}
+
+/**
+ * For a user message, the id of its failed/stopped assistant reply
+ * (exchanges are strict user→assistant pairs), or undefined when the
+ * reply is missing, still streaming, or done. Pure pairing lookup used
+ * by ChatScreen to place the retry badge.
+ */
+export function retryTargetIdForMessage(
+  messages: readonly ChatStoredMessage[],
+  messageId: string,
+): string | undefined {
+  const index = messages.findIndex((message) => message.id === messageId);
+  if (index < 0) {
+    return undefined;
+  }
+  const message = messages[index];
+  const reply = messages[index + 1];
+  return message.role === 'user' &&
+    reply?.role === 'assistant' &&
+    (reply.status === 'error' || reply.status === 'aborted')
+    ? reply.id
+    : undefined;
+}
+
+/** Fresh streaming slate for a manual retry: clears content and the auto-retry budget. */
+export function resetMessageForRetry(
+  message: ChatStoredMessage,
+  selection: SelectionState,
+): ChatStoredMessage {
+  return {
+    ...message,
+    text: '',
+    reasoning: undefined,
+    status: 'streaming',
+    error: undefined,
+    retryCount: undefined,
+    finishReason: undefined,
+    modelId: selection.modelId,
+    thinkingLevel: selection.thinkingLevel,
+  };
+}
+
 export function isThinkingLevel(value: unknown): value is ThinkingLevel {
   return (
     typeof value === 'string' &&

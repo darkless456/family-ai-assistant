@@ -16,10 +16,12 @@ import {
   makeTitle,
   mergeSettings,
   normalizeErrorMessage,
+  resetMessageForRetry,
   resolveSelectionFallback,
   upsertSession,
   DEFAULT_TITLE,
 } from './domain';
+import { runStreamWithAutoRetry } from './streamRetry';
 import { AiChatStorage } from './storage';
 import type {
   AiChatSettings,
@@ -419,52 +421,53 @@ export function useAiChat(ctx: PluginContext | null): UseAiChatResult {
       setMessages(current);
     };
 
-    let content = '';
-    let reasoning = '';
+    // One controller spans every attempt (and the backoff waits between
+    // them), so 停止 cancels both an in-flight request and a pending
+    // retry. The auto-retry loop itself lives in streamRetry.ts (pure,
+    // unit-tested); here we only mirror its buffers/outcome into state.
     const controller = new AbortController();
     abortRef.current = controller;
     sendingRef.current = true;
     setSending(true);
     try {
-      const result = await ctx.ai.streamChat(
-        {
-          profileId: session.profileId,
-          model: session.modelId,
-          thinkingLevel: session.thinkingLevel,
-          messages: history,
-          signal: controller.signal,
-        },
-        {
-          onContent: (delta) => {
-            content += delta;
-            apply({ text: content });
-          },
-          onReasoning: (delta) => {
-            reasoning += delta;
-            apply({ reasoning });
-          },
-        },
-      );
-      const target = current.find((message) => message.id === assistantId);
-      apply({
-        text: result.content !== '' ? result.content : content,
-        reasoning:
-          result.reasoning !== ''
-            ? result.reasoning
-            : reasoning || target?.reasoning,
-        status: 'done',
-        modelId: result.model ?? session.modelId,
-        finishReason: result.finishReason,
-        error: undefined,
+      const outcome = await runStreamWithAutoRetry({
+        streamChat: (callbacks) =>
+          ctx.ai.streamChat(
+            {
+              profileId: session.profileId,
+              model: session.modelId,
+              thinkingLevel: session.thinkingLevel,
+              messages: history,
+              signal: controller.signal,
+            },
+            callbacks,
+          ),
+        signal: controller.signal,
+        onContent: (text) => apply({ text }),
+        onReasoning: (reasoning) => apply({ reasoning }),
+        onRetryScheduled: (retryCount) => apply({ retryCount }),
       });
-    } catch (error) {
-      // The host error type is host-internal; our own signal is the
-      // authoritative aborted-vs-error discriminator (design §7).
-      const aborted = controller.signal.aborted;
-      apply({
-        status: aborted ? 'aborted' : 'error',
-        error: aborted ? undefined : normalizeErrorMessage(error),
-      });
+      const retryCount =
+        outcome.retryCount > 0 ? outcome.retryCount : undefined;
+      if (outcome.status === 'done') {
+        apply({
+          text: outcome.content,
+          reasoning: outcome.reasoning || undefined,
+          status: 'done',
+          modelId: outcome.model ?? session.modelId,
+          finishReason: outcome.finishReason,
+          error: undefined,
+          retryCount,
+        });
+      } else if (outcome.status === 'error') {
+        apply({
+          status: 'error',
+          error: normalizeErrorMessage(outcome.error),
+          retryCount,
+        });
+      } else {
+        apply({ status: 'aborted', error: undefined, retryCount });
+      }
     } finally {
       sendingRef.current = false;
       setSending(false);
@@ -680,16 +683,7 @@ export function useAiChat(ctx: PluginContext | null): UseAiChatResult {
     };
     const reset = messages.map((message) =>
       message.id === messageId
-        ? {
-            ...message,
-            text: '',
-            reasoning: undefined,
-            status: 'streaming' as const,
-            error: undefined,
-            finishReason: undefined,
-            modelId: selection.modelId,
-            thinkingLevel: selection.thinkingLevel,
-          }
+        ? resetMessageForRetry(message, selection)
         : message,
     );
     setMessages(reset);

@@ -41,6 +41,13 @@ export interface ChatStoredMessage {
   finishReason?: string;
   /** Error summary for `status: 'error'`; never holds secrets. */
   error?: string;
+  /**
+   * Automatic retries already performed for this reply (absent/0 = first
+   * attempt only). Set while `streaming` so the bubble can show
+   * 正在重试， and kept on the terminal message as an audit trail;
+   * manual retry resets it.
+   */
+  retryCount?: number;
   createdAt: number;
 }
 
