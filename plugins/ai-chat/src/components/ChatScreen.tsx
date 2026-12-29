@@ -46,7 +46,6 @@ export function ChatScreen(props: RouteSlotProps) {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [composerText, setComposerText] = useState('');
   const [attachHint, setAttachHint] = useState<string | null>(null);
 
   // Send-time profile validation failure opens the picker (design §5.3).
@@ -145,15 +144,15 @@ export function ChatScreen(props: RouteSlotProps) {
   const title = chat.activeSession?.title ?? '新对话';
   const canSend =
     !chat.permissionDenied &&
-    composerText.trim() !== '' &&
+    chat.draftText.trim() !== '' &&
     chat.selection.profileId !== '' &&
     chat.selection.modelId !== '' &&
     !chat.sending;
 
   const handleSend = (): void => {
-    void chat.send(composerText).then((started) => {
+    void chat.send(chat.draftText).then((started) => {
       if (started) {
-        setComposerText('');
+        chat.updateDraftText('');
         setAttachHint(null);
       }
     });
@@ -289,8 +288,8 @@ export function ChatScreen(props: RouteSlotProps) {
         }
       >
         <Composer
-          text={composerText}
-          onChangeText={setComposerText}
+          text={chat.draftText}
+          onChangeText={chat.updateDraftText}
           canSend={canSend}
           sending={chat.sending}
           onSend={handleSend}

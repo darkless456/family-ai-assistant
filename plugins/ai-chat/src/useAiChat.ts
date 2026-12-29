@@ -38,12 +38,15 @@ export interface UseAiChatResult {
   activeSession: ChatSession | null;
   messages: ChatStoredMessage[];
   selection: SelectionState;
+  /** Unsent composer text, persisted across restarts until sent. */
+  draftText: string;
   sending: boolean;
   notice: string | null;
   needsReselect: boolean;
   loadModels: (profileId: string) => Promise<ModelInfo[]>;
   updateSettings: (patch: Partial<AiChatSettings>) => void;
   updateSelection: (patch: Partial<SelectionState>) => void;
+  updateDraftText: (text: string) => void;
   selectSession: (sessionId: string) => Promise<void>;
   newSession: () => void;
   deleteSession: (sessionId: string) => Promise<void>;
@@ -97,6 +100,7 @@ export function useAiChat(ctx: PluginContext | null): UseAiChatResult {
   });
   const [profiles, setProfiles] = useState<GatewayProfile[]>([]);
   const [profilesLoaded, setProfilesLoaded] = useState(false);
+  const [draftText, setDraftText] = useState('');
   const [sending, setSending] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [needsReselect, setNeedsReselect] = useState(false);
@@ -106,6 +110,9 @@ export function useAiChat(ctx: PluginContext | null): UseAiChatResult {
   const titleGenInFlightRef = useRef<Set<string>>(new Set());
   // Profiles whose model list was already warmed this mount (prefetch).
   const warmedProfilesRef = useRef<Set<string>>(new Set());
+  // Serializes draft saves so rapid keystrokes cannot land out of
+  // order and resurrect older text on restart.
+  const draftSaveRef = useRef<Promise<void>>(Promise.resolve());
 
   const permissionDenied = ctx ? !ctx.hasPermission('ai.use') : false;
   const activeSession =
@@ -142,6 +149,9 @@ export function useAiChat(ctx: PluginContext | null): UseAiChatResult {
       const loadedSettings = await storage.loadSettings();
       if (cancelled) return;
       setSettings(loadedSettings);
+
+      setDraftText(await storage.loadDraftText());
+      if (cancelled) return;
 
       const index = await storage.loadSessionIndex();
       if (cancelled) return;
@@ -240,6 +250,22 @@ export function useAiChat(ctx: PluginContext | null): UseAiChatResult {
     [ctx],
   );
 
+  // Persist unsent composer text so it survives restarts; saves are
+  // serialized through draftSaveRef so rapid keystrokes land in order.
+  const persistDraftText = (text: string): void => {
+    if (!storage) {
+      return;
+    }
+    draftSaveRef.current = draftSaveRef.current
+      .then(() => storage.saveDraftText(text))
+      .catch(() => undefined);
+  };
+
+  const updateDraftText = (text: string): void => {
+    setDraftText(text);
+    persistDraftText(text);
+  };
+
   const updateSettings = (patch: Partial<AiChatSettings>): void => {
     const next = mergeSettings({ ...settings, ...patch });
     setSettings(next);
@@ -310,10 +336,20 @@ export function useAiChat(ctx: PluginContext | null): UseAiChatResult {
       return;
     }
     await persistActiveMessages();
+    // Opening a session counts as using it (same rationale as
+    // updateSelection): bump updatedAt so the most-recent-first
+    // index head that cold start restores is this session, not
+    // whichever session was last messaged in.
+    const touched: ChatSession = { ...target, updatedAt: Date.now() };
+    setSessions(
+      await storage
+        .upsertSession(touched)
+        .catch(() => upsertSession(sessions, touched)),
+    );
     const recovered = await recoverMessages(sessionId);
     setActiveSessionId(sessionId);
     setMessages(recovered);
-    setSelection(selectionFromSession(target));
+    setSelection(selectionFromSession(touched));
   };
 
   const newSession = (): void => {
@@ -570,6 +606,11 @@ export function useAiChat(ctx: PluginContext | null): UseAiChatResult {
     working = [...working, userMessage, assistantMessage];
     setMessages(working);
     await storage.saveMessages(session.id, working);
+    // The text is now a persisted user message, so it is no longer a
+    // draft — drop the stored copy here (the composer itself clears
+    // when send() resolves). Persisting the clear now means a kill
+    // mid-stream cannot resurrect already-sent text on next launch.
+    persistDraftText('');
 
     const history = buildHistory(working, settings.systemPrompt);
     const final = await runStream(
@@ -678,12 +719,14 @@ export function useAiChat(ctx: PluginContext | null): UseAiChatResult {
     activeSession,
     messages,
     selection,
+    draftText,
     sending,
     notice,
     needsReselect,
     loadModels,
     updateSettings,
     updateSelection,
+    updateDraftText,
     selectSession,
     newSession,
     deleteSession,

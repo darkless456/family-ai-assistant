@@ -8,6 +8,7 @@ import type {
 } from './types';
 
 const SETTINGS_KEY = 'v1:settings';
+const DRAFT_KEY = 'v1:draft';
 const SESSION_INDEX_KEY = 'v1:sessions:index';
 const SESSION_KEY_PREFIX = 'v1:sessions:';
 const MESSAGES_KEY_SUFFIX = ':messages';
@@ -40,6 +41,20 @@ export class AiChatStorage {
 
   async saveSettings(settings: AiChatSettings): Promise<void> {
     await this.storage.set(SETTINGS_KEY, settings);
+  }
+
+  /** Unsent composer text (one global draft); '' when none is stored. */
+  async loadDraftText(): Promise<string> {
+    const raw = await this.safeGet<string>(DRAFT_KEY);
+    return typeof raw === 'string' ? raw : '';
+  }
+
+  async saveDraftText(text: string): Promise<void> {
+    if (text === '') {
+      await this.storage.remove(DRAFT_KEY);
+      return;
+    }
+    await this.storage.set(DRAFT_KEY, text);
   }
 
   async loadSessionIndex(): Promise<ChatSession[]> {

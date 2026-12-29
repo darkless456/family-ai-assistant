@@ -201,10 +201,13 @@ function HostShell() {
   const [host, setHost] = useState<HostBootstrap | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [gatewayCount, setGatewayCount] = useState<number | null>(null);
-  const [activeTab, setActiveTab] = useState<HostTabId>('family');
+  // Chat is the landing tab: mount it up front so cold start goes
+  // straight to the last session (the plugin restores its most
+  // recently used session from storage) instead of the dashboard.
+  const [activeTab, setActiveTab] = useState<HostTabId>('chat');
   const [mountedTabs, setMountedTabs] = useState<Record<HostTabId, boolean>>({
     family: true,
-    chat: false,
+    chat: true,
     me: false,
   });
   const [secondary, setSecondary] = useState<SecondaryPage>(null);
