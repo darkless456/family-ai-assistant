@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <rect width="1024" height="1024" fill="#2F62DE"/>
+  <!-- House: thick roof overhang + body as one silhouette -->
+  <path d="M512 268 L828 540 L716 540 L716 772 L308 772 L308 540 L196 540 Z" fill="#FFFFFF"/>
+  <!-- Door cut-out -->
+  <path d="M462 772 V632 Q462 584 512 584 Q562 584 562 632 V772 Z" fill="#2F62DE"/>
+  <!-- AI sparkle seated on the roof apex -->
+  <path d="M512 92 C528 168 564 204 640 220 C564 236 528 272 512 348 C496 272 460 236 384 220 C460 204 496 168 512 92 Z"
+        fill="#F29A1F" stroke="#2F62DE" stroke-width="14" stroke-linejoin="round"/>
+  <!-- Small secondary sparkle -->
+  <path d="M742 248 C750 276 766 292 794 300 C766 308 750 324 742 352 C734 324 718 308 690 300 C718 292 734 276 742 248 Z" fill="#FFFFFF"/>
+</svg>

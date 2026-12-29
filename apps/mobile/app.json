@@ -5,12 +5,18 @@
     "version": "0.1.0",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
+    "icon": "./assets/icon.png",
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.familyaiguide.assistant"
     },
     "android": {
-      "package": "com.familyaiguide.assistant"
+      "package": "com.familyaiguide.assistant",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#2F62DE",
+        "monochromeImage": "./assets/adaptive-icon-mono.png"
+      }
     },
     "plugins": [
       "expo-sqlite",
