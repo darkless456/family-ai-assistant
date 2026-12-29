@@ -22,6 +22,7 @@ import {
   SlidersHorizontal,
   Smile,
   Sparkles,
+  Square,
   Trash2,
   UsersRound,
   X,
@@ -53,6 +54,7 @@ const ICONS = {
   'layout-grid': LayoutGrid,
   smile: Smile,
   image: ImageIcon,
+  square: Square,
 } as const;
 
 export type AppIconName = keyof typeof ICONS;

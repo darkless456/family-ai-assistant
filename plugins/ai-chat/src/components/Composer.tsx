@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Image,
   Keyboard,
@@ -56,7 +56,8 @@ const THUMB_SIZE = 56;
  * hovering over the conversation ground with a single `+` action at
  * the left and a circular send/stop action at the right. The pill
  * stays pill shaped for one line and softens to bubble radius once
- * the text wraps multiline; actions stay anchored to the bottom edge.
+ * the text wraps multiline; side actions stay vertically centered
+ * in the grown pill instead of hugging its bottom edge.
  * Draft image thumbnails sit in a strip above the pill. Tapping `+`
  * toggles a WeChat-style panel (AttachPanel: 相册 + emoji grid) that
  * takes the keyboard's place; tapping the input closes it and brings
@@ -136,8 +137,15 @@ export function Composer({
       },
     );
   };
-  // Controlled cursor so emoji taps insert at the caret, not just append.
-  const [selection, setSelection] = useState({ start: 0, end: 0 });
+  // Cursor tracked (not controlled) for emoji-at-caret inserts:
+  // passing a controlled `selection` back into the TextInput breaks
+  // its native multiline height measurement (onContentSizeChange
+  // stops reporting growing content), so the input stays uncontrolled
+  // and this ref is updated from onSelectionChange/insertEmoji only.
+  const selectionRef = useRef({ start: 0, end: 0 });
+  // Both side actions stay mounted (left `+`, right send/stop) so the
+  // pill keeps its symmetric layout; the send circle greys out while
+  // there is nothing sendable instead of appearing/disappearing.
   // One shared press scale for whichever circular action is mounted
   // (send while idle, stop while streaming).
   const {
@@ -150,7 +158,7 @@ export function Composer({
   useEffect(() => {
     if (text === '') {
       setInputHeight(minHeight);
-      setSelection({ start: 0, end: 0 });
+      selectionRef.current = { start: 0, end: 0 };
     }
   }, [text, minHeight]);
 
@@ -173,11 +181,11 @@ export function Composer({
     const result = insertAtSelection(
       text,
       emoji,
-      selection.start,
-      selection.end,
+      selectionRef.current.start,
+      selectionRef.current.end,
     );
     onChangeText(result.text);
-    setSelection({ start: result.cursor, end: result.cursor });
+    selectionRef.current = { start: result.cursor, end: result.cursor };
   };
 
   const handleSend = (): void => {
@@ -195,7 +203,10 @@ export function Composer({
       StyleSheet.create({
         container: {
           flexDirection: 'row',
-          alignItems: 'flex-end',
+          // Centered (not flex-end): when the input grows multiline,
+          // the side actions stay mid-box instead of sinking to the
+          // bottom edge away from the first text line.
+          alignItems: 'center',
           gap: theme.spacing.sm,
           marginHorizontal: theme.spacing.md,
           marginBottom: theme.spacing.sm,
@@ -223,6 +234,8 @@ export function Composer({
           backgroundColor: theme.color.surface.primary,
           borderWidth: 0,
         },
+        // Circular arrow send, always mounted opposite the `+`
+        // action; greyed (sendButtonDisabled) while not sendable.
         actionButton: {
           width: theme.control.minTouchTarget,
           height: theme.control.minTouchTarget,
@@ -232,7 +245,10 @@ export function Composer({
         },
         sendButton: { backgroundColor: theme.color.accent.primary },
         sendButtonDisabled: { backgroundColor: theme.color.surface.inset },
-        stopButton: { backgroundColor: theme.color.danger.primary },
+        // Stop shares the circle slot on a neutral inset fill with a
+        // square glyph, so idle↔streaming swaps keep one geometry
+        // without the alarming solid-red disc.
+        stopButton: { backgroundColor: theme.color.surface.inset },
         actionPressed: { opacity: 0.85 },
         // Height-animated panel host: clips the panel while its
         // height runs 0↔target so the list moves with it smoothly.
@@ -334,17 +350,15 @@ export function Composer({
           multiline
           editable={!sending}
           onFocus={closePanel}
-          selection={selection}
-          onSelectionChange={(event) =>
-            setSelection(event.nativeEvent.selection)
-          }
+          onSelectionChange={(event) => {
+            selectionRef.current = event.nativeEvent.selection;
+          }}
           onContentSizeChange={(event) => {
-            if (text === '') {
-              setInputHeight(minHeight);
-              return;
-            }
             // contentSize.height includes the vertical padding, so it can
-            // drive the box height directly (clamped to the composer range).
+            // drive the box height directly (clamped to the composer
+            // range). No stale-text guard: the clamp alone handles the
+            // shrink back to one line when text is cleared on send
+            // (the effect above also resets height in that case).
             const next = Math.min(
               MAX_INPUT_HEIGHT,
               Math.max(minHeight, event.nativeEvent.contentSize.height),
@@ -368,9 +382,9 @@ export function Composer({
             ]}
           >
             <AppIcon
-              name="x"
-              size={20}
-              color={theme.color.danger.onDanger}
+              name="square"
+              size={18}
+              color={theme.color.danger.primary}
             />
           </AnimatedPressable>
         ) : (
