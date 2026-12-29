@@ -28,3 +28,81 @@ docs/                          # 架构设计与约定文档
 - **共享组件只收无业务组件**：`shared-ui` 不发请求、不读业务 store，只收 props 与回调；有业务语义的组件留在插件内，被第二个插件实际复用后才沉淀共享；新增组件须同步登记组件展厅。
 - **密钥与数据隔离**：API Key 仅存 SecureStore、仅宿主 `AIService` 可读，插件经 `ctx.ai` 调用；各插件存储独立命名空间，禁止读写他方数据。
 - **提交前自检**：见约定文档第 9 节；确需例外，先修订约定再改代码。
+
+## Android 发布构建（打 tag 自动出 APK）
+
+推送 `v*` tag 后，GitHub Actions（`.github/workflows/android-release.yml`）自动构建**仅 arm64-v8a** 的 release APK 并挂到该 tag 对应的 GitHub Release 上，附件名为 `family-ai-assistant-v<版本>-arm64-v8a.apk`。`versionName` 取 tag 去掉前缀 `v`（如 `v1.2.3` → `1.2.3`），`versionCode` 取 workflow 的 run number（递增）。
+
+```bash
+git tag v1.2.3          # 或 annotated tag：git tag -a v1.2.3 -m "release 1.2.3"
+git push origin v1.2.3
+```
+
+然后在仓库 **Releases** 页下载 APK。也可以在 Actions 页手动运行该 workflow 空跑验证构建（只产生 workflow artifact，不创建 Release）。注意该 APK 只包含 arm64-v8a 原生库，x86 模拟器装不了；本地模拟器调试请用默认多架构构建（`pnpm android`）。
+
+### 可选配置：Repository secrets
+
+以下均为**可选**，不配置也能构建出可安装的 APK，只是行为不同：
+
+| Secret | 作用 | 不设置时 |
+|---|---|---|
+| `EXPO_PUBLIC_AI_API_BASE_URL` | 打进 APK 的生产 AI 网关根地址 | APK 启动时不预置网关，用户自行配置 |
+| `EXPO_PUBLIC_AI_API_KEY` | 打进 APK 的生产 AI 网关 API Key | 同上 |
+| `ANDROID_KEYSTORE_BASE64` | 发布签名 keystore 文件的 Base64 内容 | release 用仓库内 `debug.keystore` 签名 |
+| `ANDROID_KEYSTORE_PASSWORD` | keystore 的 store password | 同上 |
+| `ANDROID_KEY_ALIAS` | keystore 里的 alias | 同上 |
+| `ANDROID_KEY_PASSWORD` | alias 的 key password | 同上 |
+
+#### `EXPO_PUBLIC_AI_API_BASE_URL` / `EXPO_PUBLIC_AI_API_KEY` 怎么拿
+
+去你的 OpenAI 兼容网关服务商控制台创建 API Key（OpenAI、DeepSeek、通义千问等任意一家），Base URL 填服务根地址即可，代码会自动补 `/v1/models`、`/v1/chat/completions`：
+
+```text
+EXPO_PUBLIC_AI_API_BASE_URL=https://api.openai.com     # 或 https://api.deepseek.com 等
+EXPO_PUBLIC_AI_API_KEY=sk-xxxx
+```
+
+这两个值与本地 `apps/mobile/.env.prod`（复制自 `.env.example`）里的同名键对应。安全提醒：`EXPO_PUBLIC_*` 会被编译期**内联进 APK**，拿到 APK 的人理论上能提取出 Key；正式分发建议使用专用的低额度 Key，或干脆不设、让用户在 App 内填自己的 Key（BYOK）。
+
+#### 发布签名 keystore 怎么生成
+
+keystore 就是给 APK 签名的证书文件，用 JDK 自带的 `keytool` 生成，无需任何账号：
+
+```bash
+keytool -genkeypair -v \
+  -keystore release.keystore \
+  -alias family-ai \
+  -keyalg RSA -keysize 2048 -validity 10000 \
+  -dname "CN=Family AI Assistant, O=Family, C=CN"
+```
+
+交互过程会提示输入 store password（、alias 的 key password，可设成与 store password 相同，生成时记牢这两个值备用）以及姓名/单位/城市等信息（填什么不重要，正式用建议填真实信息）。字段对应关系：
+
+- `release.keystore` 文件内容（Base64 后） → `ANDROID_KEYSTORE_BASE64`
+- `family-ai`（`-alias` 的值） → `ANDROID_KEY_ALIAS`
+- 上面输入的两个密码 → `ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_PASSWORD`
+
+⚠️ keystore 丢失或换了新证书，已安装用户将**无法覆盖升级**（签名不一致会被 Android 拒绝），只能卸载重装。生成后请存进密码管理器并离线备份一份；**切勿提交进 git**（仓库 `.gitignore` 已忽略 `*.keystore`/`*.jks`，仅豁免预置的 `debug.keystore`）。
+
+#### 配置到 GitHub
+
+网页方式：仓库 **Settings → Secrets and variables → Actions → New repository secret**，逐个新建上表 6 个 secret。
+
+命令行方式（需先安装并登录 [GitHub CLI](https://cli.github.com)）：
+
+```bash
+base64 -i release.keystore | gh secret set ANDROID_KEYSTORE_BASE64   # Linux 把 base64 -i 换成 base64 -w0
+gh secret set ANDROID_KEYSTORE_PASSWORD    # 随后按提示输入密码（不回显）
+gh secret set ANDROID_KEY_ALIAS --body "family-ai"
+gh secret set ANDROID_KEY_PASSWORD
+gh secret set EXPO_PUBLIC_AI_API_BASE_URL --body "https://api.openai.com"
+gh secret set EXPO_PUBLIC_AI_API_KEY
+gh secret list                              # 核对已配置的名字都在
+```
+
+本地等价构建（打 arm64-v8a release APK，默认与 CI 相同的无签名回退行为）：
+
+```bash
+cd apps/mobile/android
+./gradlew :app:assembleRelease -PreactNativeArchitectures=arm64-v8a
+```

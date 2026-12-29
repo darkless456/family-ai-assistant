@@ -1,0 +1,131 @@
+name: Android Release
+
+# Push a tag like v1.2.3 to build an arm64-v8a-only release APK and attach it
+# to a GitHub Release. workflow_dispatch allows a dry run (artifact only, no
+# Release is created) to verify the build before cutting a real tag.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write # required to create the GitHub Release and upload the APK
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install pnpm (version from package.json packageManager)
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      # Versions must match apps/mobile/android (Expo defaults: compileSdk 37,
+      # build-tools 37.0.0, NDK 27.1.12297006).
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: |
+            platform-tools
+            platforms;android-37.0
+            build-tools;37.0.0
+            ndk;27.1.12297006
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Derive version from tag
+        id: version
+        run: |
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+            ASSET="family-ai-assistant-${GITHUB_REF_NAME}-arm64-v8a.apk"
+          else
+            VERSION="0.1.0"
+            ASSET="family-ai-assistant-dev.${GITHUB_RUN_NUMBER}-arm64-v8a.apk"
+          fi
+          echo "version_name=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "version_code=$GITHUB_RUN_NUMBER" >> "$GITHUB_OUTPUT"
+          echo "asset_name=$ASSET" >> "$GITHUB_OUTPUT"
+
+      # .env.prod is gitignored and never reaches CI, so write .env.local
+      # (auto-loaded by Expo) from repo secrets. Unset secrets leave empty
+      # values: the app then starts without a seeded AI gateway (BYOK).
+      - name: Write .env.local from secrets
+        env:
+          EXPO_PUBLIC_AI_API_BASE_URL: ${{ secrets.EXPO_PUBLIC_AI_API_BASE_URL }}
+          EXPO_PUBLIC_AI_API_KEY: ${{ secrets.EXPO_PUBLIC_AI_API_KEY }}
+        run: |
+          {
+            printf 'EXPO_PUBLIC_AI_API_BASE_URL=%s\n' "$EXPO_PUBLIC_AI_API_BASE_URL"
+            printf 'EXPO_PUBLIC_AI_API_KEY=%s\n' "$EXPO_PUBLIC_AI_API_KEY"
+          } > apps/mobile/.env.local
+
+      # Optional: set ANDROID_KEYSTORE_BASE64 (+ the three fields below) as
+      # repo secrets to sign with a real keystore. Without them the release
+      # build falls back to the debug keystore (see app/build.gradle).
+      - name: Decode release keystore
+        if: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/keystore"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/keystore/release.keystore"
+
+      # -PreactNativeArchitectures=arm64-v8a overrides the multi-ABI default
+      # in gradle.properties, so the APK contains arm64-v8a native libs only.
+      - name: Build arm64-v8a release APK
+        working-directory: apps/mobile/android
+        env:
+          RELEASE_STORE_FILE: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' && format('{0}/keystore/release.keystore', runner.temp) || '' }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          ./gradlew :app:assembleRelease \
+            -PreactNativeArchitectures=arm64-v8a \
+            -PversionCode="${{ steps.version.outputs.version_code }}" \
+            -PversionName="${{ steps.version.outputs.version_name }}" \
+            --stacktrace
+
+      - name: Stage and verify APK
+        run: |
+          APK="apps/mobile/android/app/build/outputs/apk/release/app-release.apk"
+          cp "$APK" "$RUNNER_TEMP/${{ steps.version.outputs.asset_name }}"
+          # Fail if any non-arm64-v8a native library slipped into the APK.
+          if unzip -l "$APK" | awk '{print $4}' | grep '^lib/' | grep -qv '^lib/arm64-v8a/'; then
+            echo "::error::APK contains non-arm64-v8a native libraries"
+            exit 1
+          fi
+          unzip -l "$APK" | grep '^lib/' | sed 's|^lib/\([^/]*\)/.*|\1|' | sort -u
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.version.outputs.asset_name }}
+          path: ${{ runner.temp }}/${{ steps.version.outputs.asset_name }}
+          if-no-files-found: error
+
+      - name: Create GitHub Release with APK
+        if: ${{ github.ref_type == 'tag' }}
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ${{ runner.temp }}/${{ steps.version.outputs.asset_name }}
+          generate_release_notes: true
+          fail_on_unmatched_files: true

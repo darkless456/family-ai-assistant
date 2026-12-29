@@ -10,3 +10,9 @@ dist/
 .env
 .env.*
 !.env.example
+
+# Android signing keys — never commit.
+# Only the pre-committed debug.keystore (apps/mobile/android/app/) is tracked.
+*.keystore
+*.jks
+!debug.keystore
