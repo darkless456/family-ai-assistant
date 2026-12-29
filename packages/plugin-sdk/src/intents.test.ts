@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   INTENT_DEFINITIONS,
   IntentValidationError,
+  UnknownIntentError,
   getIntentDefinition,
   isKnownIntent,
 } from './intents';
@@ -30,6 +31,11 @@ describe('intent catalog', () => {
     expect(validate({ title: '  ' })).not.toEqual([]);
     expect(validate({ title: 'x', at: 123 })).not.toEqual([]);
     expect(validate(null)).not.toEqual([]);
+    expect(validate({ title: 'x', note: 42 })).toEqual([
+      'note must be a string when provided',
+    ]);
+    expect(validate('nope')).toEqual(['payload must be an object']);
+    expect(validate([1, 2])).toEqual(['payload must be an object']);
   });
 
   it('validates shopping.addItems payloads', () => {
@@ -39,6 +45,17 @@ describe('intent catalog', () => {
     expect(validate({ items: [] })).not.toEqual([]);
     expect(validate({ items: [{ name: '牛奶', quantity: 0 }] })).not.toEqual([]);
     expect(validate({ items: [{ quantity: 1 }] })).not.toEqual([]);
+    expect(validate('nope')).toEqual(['payload must be an object']);
+    expect(validate({ items: '牛奶' })).toEqual([
+      'items must be a non-empty array',
+    ]);
+    expect(validate({ items: [42] })).toEqual(['items[0] must be an object']);
+    expect(validate({ items: [{ name: '牛奶', quantity: -1 }] })).toEqual([
+      'items[0].quantity must be a positive number',
+    ]);
+    expect(validate({ items: [{ name: '牛奶', quantity: '2' }] })).not.toEqual(
+      [],
+    );
   });
 
   it('validates ai.ask payloads', () => {
@@ -47,6 +64,11 @@ describe('intent catalog', () => {
     expect(validate({ prompt: '你好', sessionId: 's1' })).toEqual([]);
     expect(validate({ prompt: '' })).not.toEqual([]);
     expect(validate({})).not.toEqual([]);
+    expect(validate({ prompt: '   ' })).not.toEqual([]);
+    expect(validate({ prompt: '你好', sessionId: 7 })).toEqual([
+      'sessionId must be a string when provided',
+    ]);
+    expect(validate(null)).toEqual(['payload must be an object']);
   });
 
   it('formats IntentValidationError messages', () => {
@@ -54,5 +76,18 @@ describe('intent catalog', () => {
     expect(error.intent).toBe('ai.ask');
     expect(error.message).toContain('Invalid intent "ai.ask"');
     expect(error.message).toContain('prompt must be a non-empty string');
+  });
+
+  it('formats UnknownIntentError messages', () => {
+    const error = new UnknownIntentError('foo.bar');
+    expect(error.intent).toBe('foo.bar');
+    expect(error.message).toBe('Unknown intent: foo.bar');
+  });
+
+  it('every catalog intent has a permission and a validator', () => {
+    for (const [name, definition] of Object.entries(INTENT_DEFINITIONS)) {
+      expect(definition.requiredPermission, name).not.toBe('');
+      expect(typeof definition.validate, name).toBe('function');
+    }
   });
 });

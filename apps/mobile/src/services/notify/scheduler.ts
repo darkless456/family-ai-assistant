@@ -94,7 +94,11 @@ export class JobScheduler {
       return;
     }
     job.timer = setInterval(() => {
-      void Promise.resolve(job.handler()).catch(() => undefined);
+      // Defer through Promise.resolve().then so a synchronously throwing
+      // handler is isolated too, not just async rejections.
+      void Promise.resolve()
+        .then(() => job.handler())
+        .catch(() => undefined);
     }, job.descriptor.intervalMs);
     const timer = job.timer as unknown as { unref?: () => void };
     timer.unref?.();

@@ -1,9 +1,16 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  THINKING_LABELS,
+  THINKING_LEVELS,
+  THINKING_TIPS,
   buildHistory,
   cleanGeneratedTitle,
+  createId,
+  firstProfileId,
   formatSessionListTime,
+  isProfileAvailable,
+  isThinkingLevel,
   makeTitle,
   mergeSettings,
   normalizeErrorMessage,
@@ -232,5 +239,58 @@ describe('misc helpers', () => {
     expect(formatSessionListTime(new Date(2026, 11, 24, 9, 5).getTime(), now)).toBe('09:05');
     expect(formatSessionListTime(new Date(2026, 11, 23, 9, 5).getTime(), now)).toBe('昨天');
     expect(formatSessionListTime(new Date(2026, 11, 1, 9, 5).getTime(), now)).toBe('12月1日');
+  });
+
+  it('formatSessionListTime handles the year boundary and midnight', () => {
+    const now = new Date(2027, 0, 1, 0, 30).getTime();
+    expect(
+      formatSessionListTime(new Date(2026, 11, 31, 23, 59).getTime(), now),
+    ).toBe('昨天');
+    expect(
+      formatSessionListTime(new Date(2027, 0, 1, 0, 5).getTime(), now),
+    ).toBe('00:05');
+    expect(
+      formatSessionListTime(new Date(2026, 0, 2, 12, 0).getTime(), now),
+    ).toBe('1月2日');
+  });
+
+  it('thinking levels all have labels and picker tips', () => {
+    expect(THINKING_LEVELS).toEqual(['off', 'low', 'medium', 'high', 'max']);
+    for (const level of THINKING_LEVELS) {
+      expect(THINKING_LABELS[level]).not.toBe('');
+      expect(THINKING_TIPS[level].length).toBeGreaterThan(10);
+      expect(isThinkingLevel(level)).toBe(true);
+    }
+    expect(isThinkingLevel('xhigh')).toBe(false);
+    expect(isThinkingLevel('')).toBe(false);
+    expect(isThinkingLevel(null)).toBe(false);
+    expect(isThinkingLevel(3)).toBe(false);
+  });
+
+  it('createId is deterministic for fixed inputs and varies with entropy', () => {
+    expect(createId('session', 0, 0)).toBe('session-0-0');
+    expect(createId('session', 36, 0.5)).toBe(createId('session', 36, 0.5));
+    expect(createId('session', 36, 0.5)).not.toBe(createId('session', 36, 0.6));
+    expect(createId('msg')).toMatch(/^msg-[0-9a-z]+-[0-9a-z]+$/);
+  });
+
+  it('profile helpers handle empty and edge inputs', () => {
+    expect(firstProfileId([])).toBe('');
+    expect(firstProfileId([{ id: 'p1' }, { id: 'p2' }])).toBe('p1');
+    expect(isProfileAvailable('p1', [{ id: 'p1' }])).toBe(true);
+    expect(isProfileAvailable('p1', [])).toBe(false);
+    expect(shortModelName('vendor/')).toBe('vendor/');
+    expect(shortModelName('/gpt-5')).toBe('gpt-5');
+    expect(shortModelName('a/b/c')).toBe('c');
+    expect(shortModelName('gpt-5')).toBe('gpt-5');
+  });
+
+  it('normalizeErrorMessage never leaks blank or non-string errors', () => {
+    expect(normalizeErrorMessage(new Error('   '))).toBe('生成失败，请重试');
+    expect(normalizeErrorMessage({ message: 'obj' })).toBe('生成失败，请重试');
+    expect(normalizeErrorMessage(42)).toBe('生成失败，请重试');
+    expect(normalizeErrorMessage(null)).toBe('生成失败，请重试');
+    expect(normalizeErrorMessage('x'.repeat(20), 5)).toBe('xxxxx…');
+    expect(normalizeErrorMessage('短', 300)).toBe('短');
   });
 });

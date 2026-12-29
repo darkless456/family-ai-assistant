@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { GatewayProfile } from '@family-ai/plugin-sdk';
 
 import { AIService, type GatewayProfileRepository } from './ai-service';
+import { AiGatewayError, AiServiceError } from './types';
 import type { SecureStoreAdapter } from '../storage/types';
 
 const PROFILE: GatewayProfile = {
@@ -89,5 +90,341 @@ describe('AIService.listModels', () => {
       { id: 'model-a' },
     ]);
     expect(calls).toBe(2);
+  });
+});
+
+interface FullHarness {
+  service: AIService;
+  profiles: GatewayProfile[];
+  secrets: Map<string, string>;
+}
+
+function makeFullService(
+  fetchFn: typeof fetch,
+  opts: { apiKey?: string | null; now?: () => number } = {},
+): FullHarness {
+  const profiles: GatewayProfile[] = [{ ...PROFILE }];
+  const secrets = new Map<string, string>();
+  if (opts.apiKey !== null) {
+    secrets.set(PROFILE.apiKeyRef, opts.apiKey ?? 'sk-test');
+  }
+  const repo: GatewayProfileRepository = {
+    listProfiles: async () => [...profiles],
+    saveProfile: async (profile) => {
+      profiles.push(profile);
+    },
+    removeProfile: async (id) => {
+      const index = profiles.findIndex((p) => p.id === id);
+      if (index >= 0) {
+        profiles.splice(index, 1);
+      }
+    },
+  };
+  const secureStore: SecureStoreAdapter = {
+    getItemAsync: async (key) => secrets.get(key) ?? null,
+    setItemAsync: async (key, value) => {
+      secrets.set(key, value);
+    },
+    deleteItemAsync: async (key) => {
+      secrets.delete(key);
+    },
+  };
+  const service = new AIService({
+    profiles: repo,
+    secureStore,
+    fetchFn,
+    now: opts.now,
+    modelsTimeoutMs: 1_000,
+    streamFlushIntervalMs: 0,
+  });
+  return { service, profiles, secrets };
+}
+
+const okModelsFetch = (models: unknown[] = [{ id: 'model-a' }]) =>
+  vi.fn(async () => ({
+    ok: true,
+    json: async () => ({ data: models }),
+  })) as unknown as typeof fetch;
+
+describe('AIService.createProfile/deleteProfile', () => {
+  it('stores the key in SecureStore and returns a secret-free profile', async () => {
+    const { service, profiles, secrets } = makeFullService(okModelsFetch());
+    const created = await service.createProfile({
+      name: 'Mine',
+      baseUrl: 'https://gw.example',
+      apiKey: 'sk-live',
+      customHeaders: { 'X-Org': 'acme' },
+    });
+
+    expect(created.name).toBe('Mine');
+    expect(created.apiKeyRef).toBe(`gateway_${created.id}`);
+    expect(created.customHeaders).toEqual({ 'X-Org': 'acme' });
+    expect(created).not.toHaveProperty('apiKey');
+    expect(secrets.get(created.apiKeyRef)).toBe('sk-live');
+    expect(profiles.some((p) => p.id === created.id)).toBe(true);
+  });
+
+  it('rejects an empty API key without persisting anything', async () => {
+    const { service, profiles, secrets } = makeFullService(okModelsFetch());
+    await expect(
+      service.createProfile({ name: 'X', baseUrl: 'https://gw.example', apiKey: '' }),
+    ).rejects.toBeInstanceOf(AiServiceError);
+    expect(profiles).toHaveLength(1);
+    expect(secrets.size).toBe(1);
+  });
+
+  it('deleteProfile removes the profile, its key and its model cache', async () => {
+    const fetchFn = okModelsFetch();
+    const { service, profiles, secrets } = makeFullService(fetchFn);
+
+    await service.listModels(PROFILE.id); // prime the cache
+    await service.deleteProfile(PROFILE.id);
+
+    expect(profiles.find((p) => p.id === PROFILE.id)).toBeUndefined();
+    expect(secrets.has(PROFILE.apiKeyRef)).toBe(false);
+
+    // Re-adding a profile with the same id must refetch, not serve cache.
+    profiles.push({ ...PROFILE });
+    secrets.set(PROFILE.apiKeyRef, 'sk-test');
+    await service.listModels(PROFILE.id);
+    expect(fetchFn).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('AIService.listModels resolution and caching', () => {
+  it('serves the cache within the TTL and refetches after it', async () => {
+    let now = 1_000_000;
+    const fetchFn = okModelsFetch();
+    const { service } = makeFullService(fetchFn, { now: () => now });
+
+    await service.listModels(PROFILE.id);
+    await service.listModels(PROFILE.id);
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+
+    now += 5 * 60 * 1000 + 1;
+    await service.listModels(PROFILE.id);
+    expect(fetchFn).toHaveBeenCalledTimes(2);
+  });
+
+  it('deduplicates concurrent requests for the same profile', async () => {
+    // The Promise executor runs synchronously, so `release` is set below.
+    let release!: (value: unknown) => void;
+    const gate = new Promise<unknown>((resolve) => {
+      release = resolve;
+    });
+    const fetchFn = vi.fn(
+      async () =>
+        (await gate) as {
+          ok: boolean;
+          json: () => Promise<{ data: unknown[] }>;
+        },
+    ) as unknown as typeof fetch;
+    const { service } = makeFullService(fetchFn);
+
+    const first = service.listModels(PROFILE.id);
+    const second = service.listModels(PROFILE.id);
+    release({ ok: true, json: async () => ({ data: [{ id: 'model-a' }] }) });
+
+    await expect(first).resolves.toEqual([{ id: 'model-a' }]);
+    await expect(second).resolves.toEqual([{ id: 'model-a' }]);
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports unknown profiles, missing profiles and missing keys', async () => {
+    const fetchFn = okModelsFetch();
+    const { service, profiles } = makeFullService(fetchFn);
+    await expect(service.listModels('nope')).rejects.toThrow(/not found: nope/);
+    expect(fetchFn).not.toHaveBeenCalled();
+
+    profiles.length = 0;
+    await expect(service.listModels()).rejects.toThrow(/No gateway profile/);
+
+    const noKey = makeFullService(okModelsFetch(), { apiKey: null });
+    const error = await noKey.service
+      .listModels(PROFILE.id)
+      .catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(AiServiceError);
+    expect((error as AiServiceError).code).toBe('missing_api_key');
+  });
+
+  it('surfaces gateway HTTP errors with status and body snippet', async () => {
+    const fetchFn = vi.fn(async () => ({
+      ok: false,
+      status: 401,
+      text: async () => 'invalid api key',
+    })) as unknown as typeof fetch;
+    const { service } = makeFullService(fetchFn);
+    const error = await service.listModels(PROFILE.id).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(AiGatewayError);
+    expect((error as AiGatewayError).status).toBe(401);
+    expect((error as AiGatewayError).body).toContain('invalid api key');
+  });
+});
+
+describe('AIService.testConnection', () => {
+  it('reports success with measured latency', async () => {
+    let now = 5_000;
+    const fetchFn = vi.fn(async () => {
+      now += 42;
+      return { ok: true, json: async () => ({ data: [] }) };
+    }) as unknown as typeof fetch;
+    const { service } = makeFullService(fetchFn, { now: () => now });
+    await expect(service.testConnection(PROFILE.id)).resolves.toEqual({
+      ok: true,
+      latencyMs: 42,
+    });
+  });
+
+  it('returns ok:false instead of throwing on failure', async () => {
+    const fetchFn = vi.fn(async () => {
+      throw new Error('Network request failed');
+    }) as unknown as typeof fetch;
+    const { service } = makeFullService(fetchFn);
+    await expect(service.testConnection(PROFILE.id)).resolves.toEqual({
+      ok: false,
+      error: 'Network request failed',
+    });
+  });
+});
+
+function sseTextResponse(text: string): Response {
+  return {
+    ok: true,
+    status: 200,
+    body: undefined,
+    text: async () => text,
+    json: async () => ({}),
+  } as unknown as Response;
+}
+
+function chatFetch(response: Response) {
+  return vi.fn(async () => response) as unknown as typeof fetch;
+}
+
+describe('AIService.streamChat', () => {
+  const input = {
+    profileId: PROFILE.id,
+    model: 'model-a',
+    messages: [{ role: 'user' as const, content: '你好' }],
+  };
+
+  it('assembles content/reasoning/finish state from an SSE stream', async () => {
+    const payload = [
+      'data: {"model":"model-a","choices":[{"delta":{"reasoning_content":"想","content":"你"}}]}',
+      '',
+      'data: {"choices":[{"delta":{"content":"好"},"finish_reason":"stop"}]}',
+      '',
+      'data: [DONE]',
+      '',
+      '',
+    ].join('\n');
+    const { service } = makeFullService(chatFetch(sseTextResponse(payload)));
+    const chunks: string[] = [];
+    const reasons: string[] = [];
+    const done = vi.fn();
+
+    const result = await service.streamChat(input, {
+      onContent: (d) => chunks.push(d),
+      onReasoning: (d) => reasons.push(d),
+      onDone: done,
+    });
+
+    expect(result).toEqual({
+      content: '你好',
+      reasoning: '想',
+      finishReason: 'stop',
+      model: 'model-a',
+    });
+    expect(chunks.join('')).toBe('你好');
+    expect(reasons.join('')).toBe('想');
+    expect(done).toHaveBeenCalledWith(result);
+  });
+
+  it('reads chunked streams split mid-line via the reader path', async () => {
+    const encoder = new TextEncoder();
+    const full =
+      'data: {"choices":[{"delta":{"content":"A"}}]}\n\ndata: [DONE]\n\n';
+    const chunks = [full.slice(0, 10), full.slice(10, 25), full.slice(25)];
+    let index = 0;
+    const response = {
+      ok: true,
+      status: 200,
+      body: {
+        getReader: () => ({
+          read: async () =>
+            index < chunks.length
+              ? { done: false, value: encoder.encode(chunks[index++] ?? '') }
+              : { done: true, value: undefined },
+          cancel: async () => undefined,
+          releaseLock: () => undefined,
+        }),
+      },
+      text: async () => {
+        throw new Error('text() must not be used on the reader path');
+      },
+    } as unknown as Response;
+    const { service } = makeFullService(chatFetch(response));
+
+    const result = await service.streamChat(input);
+    expect(result.content).toBe('A');
+  });
+
+  it('maps gateway HTTP errors and notifies onError', async () => {
+    const response = {
+      ok: false,
+      status: 500,
+      body: undefined,
+      text: async () => 'upstream exploded',
+    } as unknown as Response;
+    const { service } = makeFullService(chatFetch(response));
+    const onError = vi.fn();
+
+    const error = await service
+      .streamChat(input, { onError })
+      .catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(AiGatewayError);
+    expect((error as AiGatewayError).status).toBe(500);
+    expect(onError).toHaveBeenCalledWith(error);
+  });
+
+  it('turns in-stream gateway errors into a stream_error', async () => {
+    const payload = 'data: {"error":{"message":"model overloaded"}}\n\n';
+    const { service } = makeFullService(chatFetch(sseTextResponse(payload)));
+    const onError = vi.fn();
+
+    const error = await service
+      .streamChat(input, { onError })
+      .catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(AiServiceError);
+    expect((error as AiServiceError).code).toBe('stream_error');
+    expect((error as Error).message).toBe('model overloaded');
+    expect(onError).toHaveBeenCalledWith(error);
+  });
+
+  it('normalizes aborts to code aborted and notifies onError', async () => {
+    const fetchFn = vi.fn(async () => {
+      throw abortError();
+    }) as unknown as typeof fetch;
+    const { service } = makeFullService(fetchFn);
+    const onError = vi.fn();
+
+    const error = await service
+      .streamChat(input, { onError })
+      .catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(AiServiceError);
+    expect((error as AiServiceError).code).toBe('aborted');
+    expect(onError).toHaveBeenCalledWith(error);
+  });
+
+  it('reports profile resolution failures through onError too', async () => {
+    const { service } = makeFullService(okModelsFetch());
+    const onError = vi.fn();
+    await expect(
+      service.streamChat({ ...input, profileId: 'gone' }, { onError }),
+    ).rejects.toThrow(/not found: gone/);
+    expect(onError).toHaveBeenCalledTimes(1);
   });
 });
