@@ -28,6 +28,10 @@ export interface AIServiceDeps {
   adapter?: OpenAICompatibleAdapter;
   now?: () => number;
   modelCacheTtlMs?: number;
+  /** Abort /models requests that hang with no response (bad middlebox
+   * paths can stall after TCP connect, which would otherwise leave the
+   * model picker spinning forever). Default 15s. */
+  modelsTimeoutMs?: number;
   /** Callback throttling window for stream deltas (50-100ms per design). */
   streamFlushIntervalMs?: number;
 }
@@ -57,6 +61,7 @@ export class AIService implements AIServiceContract {
   private readonly adapter: OpenAICompatibleAdapter;
   private readonly now: () => number;
   private readonly modelCacheTtlMs: number;
+  private readonly modelsTimeoutMs: number;
   private readonly streamFlushIntervalMs: number;
   private readonly modelCache = new Map<string, ModelCacheEntry>();
   /** In-flight /models fetches per profile, so concurrent callers
@@ -68,6 +73,7 @@ export class AIService implements AIServiceContract {
     this.adapter = deps.adapter ?? new OpenAICompatibleAdapter();
     this.now = deps.now ?? Date.now;
     this.modelCacheTtlMs = deps.modelCacheTtlMs ?? 5 * 60 * 1000;
+    this.modelsTimeoutMs = deps.modelsTimeoutMs ?? 15_000;
     this.streamFlushIntervalMs = deps.streamFlushIntervalMs ?? 75;
   }
 
@@ -126,7 +132,32 @@ export class AIService implements AIServiceContract {
   private async fetchModels(profile: GatewayProfile): Promise<ModelInfo[]> {
     const apiKey = await this.requireApiKey(profile);
     const spec = this.adapter.buildModelsRequest(profile, apiKey);
-    const response = await this.fetchFn(spec.url, spec.init);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), this.modelsTimeoutMs);
+    let response: Response;
+    try {
+      response = await this.fetchFn(spec.url, {
+        ...spec.init,
+        signal: controller.signal,
+      });
+    } catch (error) {
+      if (isAbortError(error) || controller.signal.aborted) {
+        const timeoutError = new AiServiceError(
+          `模型列表请求超时（${Math.round(this.modelsTimeoutMs / 1000)} 秒无响应）：${spec.url}`,
+          'timeout',
+        );
+        console.warn(
+          `[AIService] listModels timed out for profile ${profile.id}: ${spec.url}`,
+        );
+        throw timeoutError;
+      }
+      console.warn(
+        `[AIService] listModels failed for profile ${profile.id}: ${spec.url}: ${errorMessage(error)}`,
+      );
+      throw error;
+    } finally {
+      clearTimeout(timer);
+    }
     if (!response.ok) {
       throw new AiGatewayError(response.status, await this.readBodySnippet(response));
     }
