@@ -1,8 +1,16 @@
-import { useMemo } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useMemo, useRef } from 'react';
+import { StyleSheet, Text, View } from 'react-native';
+import {
+  Easing,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated';
 
 import {
+  AnimatedPressable,
   AppIcon,
+  usePressScale,
   useSafeInsets,
   useTheme,
   type AppIconName,
@@ -29,43 +37,46 @@ const CENTER_CENTER_OFFSET = 2;
 export const TAB_BAR_PILL_HEIGHT = 52;
 export const TAB_BAR_CENTER_PROTRUSION = CENTER_SIZE / 2 - CENTER_CENTER_OFFSET;
 
+interface SideTabProps {
+  label: string;
+  icon: AppIconName;
+  selected: boolean;
+  onPress: () => void;
+}
+
 /**
- * Host bottom tab bar as a floating pill (same white capsule recipe
- * as the chat composer: surface.primary + hairline + floating
- * elevation) hovering over each page's ground, so it follows the
- * gradient/canvas instead of cutting it with a full-width band.
- * The raised center entry straddles the pill's top edge via absolute
- * positioning, keeping the pill at side-tab height. The wrapper owns
- * the bottom safe-area inset; its transparent margins let the page
- * ground show through around and below the pill.
+ * Side pill tab: press-scale feedback plus a small spring pop when it
+ * becomes selected (the icon's color token swap stays instant — the
+ * pop carries the selection change). Owns its hooks, unlike the
+ * former inline render helper.
  */
-export function TabBar({ activeTab, onChange }: TabBarProps) {
+function SideTab({ label, icon, selected, onPress }: SideTabProps) {
   const theme = useTheme();
-  const insets = useSafeInsets();
+  const { scale, pressed, reduceMotion, onPressIn, onPressOut } =
+    usePressScale(false);
+  const pop = useSharedValue(1);
+  const wasSelected = useRef(selected);
+
+  useEffect(() => {
+    if (selected && !wasSelected.current && !reduceMotion) {
+      pop.value = 0.8;
+      pop.value = withTiming(1, {
+        duration: theme.motion.duration.base,
+        easing: Easing.bezier(...theme.motion.easing.spring),
+      });
+    }
+    wasSelected.current = selected;
+  }, [selected, reduceMotion, theme, pop]);
+
+  // Press scale and selection pop compose into one transform.
+  const animatedStyle = useAnimatedStyle(
+    () => ({ transform: [{ scale: scale.value * pop.value }] }),
+    [scale, pop],
+  );
 
   const styles = useMemo(
     () =>
       StyleSheet.create({
-        wrapper: {
-          position: 'absolute',
-          left: 0,
-          right: 0,
-          bottom: 0,
-          paddingHorizontal: theme.spacing.md,
-          paddingBottom: insets.bottom + theme.spacing.xs,
-          backgroundColor: 'transparent',
-        },
-        pill: {
-          flexDirection: 'row',
-          alignItems: 'stretch',
-          paddingHorizontal: theme.spacing.sm,
-          paddingVertical: theme.spacing.xs,
-          borderRadius: theme.radius.pill,
-          borderWidth: 1,
-          borderColor: theme.color.border.subtle,
-          backgroundColor: theme.color.surface.primary,
-          ...theme.elevation.floating,
-        },
         sideSlot: {
           flex: 1,
           alignItems: 'center',
@@ -89,6 +100,84 @@ export function TabBar({ activeTab, onChange }: TabBarProps) {
           ...theme.typography.caption,
           color: theme.color.accent.ink,
           fontWeight: '600',
+        },
+      }),
+    [theme],
+  );
+
+  return (
+    <View style={styles.sideSlot}>
+      <AnimatedPressable
+        accessibilityRole="button"
+        accessibilityLabel={label}
+        accessibilityState={{ selected }}
+        onPress={onPress}
+        onPressIn={onPressIn}
+        onPressOut={onPressOut}
+        android_ripple={{
+          color: theme.color.surface.pressed,
+          borderless: false,
+        }}
+        style={[
+          styles.sideTab,
+          pressed ? styles.sideTabPressed : null,
+          animatedStyle,
+        ]}
+      >
+        <AppIcon
+          name={icon}
+          size={22}
+          color={selected ? theme.color.accent.ink : theme.color.text.secondary}
+        />
+        <Text style={selected ? styles.sideLabelSelected : styles.sideLabel}>
+          {label}
+        </Text>
+      </AnimatedPressable>
+    </View>
+  );
+}
+
+/**
+ * Host bottom tab bar as a floating pill (same white capsule recipe
+ * as the chat composer: surface.primary + hairline + floating
+ * elevation) hovering over each page's ground, so it follows the
+ * gradient/canvas instead of cutting it with a full-width band.
+ * The raised center entry straddles the pill's top edge via absolute
+ * positioning, keeping the pill at side-tab height. The wrapper owns
+ * the bottom safe-area inset; its transparent margins let the page
+ * ground show through around and below the pill.
+ */
+export function TabBar({ activeTab, onChange }: TabBarProps) {
+  const theme = useTheme();
+  const insets = useSafeInsets();
+  const {
+    pressStyle: centerPressStyle,
+    onPressIn: centerPressIn,
+    onPressOut: centerPressOut,
+  } = usePressScale(false);
+
+  const styles = useMemo(
+    () =>
+      StyleSheet.create({
+        wrapper: {
+          position: 'absolute',
+          left: 0,
+          right: 0,
+          bottom: 0,
+          paddingHorizontal: theme.spacing.md,
+          paddingBottom: insets.bottom + theme.spacing.xs,
+          backgroundColor: 'transparent',
+        },
+        pill: {
+          flexDirection: 'row',
+          alignItems: 'stretch',
+          paddingHorizontal: theme.spacing.sm,
+          paddingVertical: theme.spacing.xs,
+          borderRadius: theme.radius.pill,
+          borderWidth: 1,
+          borderColor: theme.color.border.subtle,
+          backgroundColor: theme.color.surface.primary,
+          ...theme.elevation.floating,
         },
         centerSlot: {
           flex: 1,
@@ -137,41 +226,6 @@ export function TabBar({ activeTab, onChange }: TabBarProps) {
     [theme, insets],
   );
 
-  const renderSideTab = (
-    id: Exclude<HostTabId, 'chat'>,
-    label: string,
-    icon: AppIconName,
-  ) => {
-    const selected = activeTab === id;
-    return (
-      <View style={styles.sideSlot}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={label}
-          accessibilityState={{ selected }}
-          onPress={() => onChange(id)}
-          android_ripple={{
-            color: theme.color.surface.pressed,
-            borderless: false,
-          }}
-          style={({ pressed }) => [
-            styles.sideTab,
-            pressed ? styles.sideTabPressed : null,
-          ]}
-        >
-          <AppIcon
-            name={icon}
-            size={22}
-            color={selected ? theme.color.accent.ink : theme.color.text.secondary}
-          />
-          <Text style={selected ? styles.sideLabelSelected : styles.sideLabel}>
-            {label}
-          </Text>
-        </Pressable>
-      </View>
-    );
-  };
-
   const chatSelected = activeTab === 'chat';
 
   return (
@@ -179,18 +233,25 @@ export function TabBar({ activeTab, onChange }: TabBarProps) {
     // touches through to the page beneath (box-none).
     <View style={styles.wrapper} pointerEvents="box-none">
       <View style={styles.pill}>
-        {renderSideTab('family', '家庭', 'house')}
+        <SideTab
+          label="家庭"
+          icon="house"
+          selected={activeTab === 'family'}
+          onPress={() => onChange('family')}
+        />
         <View style={styles.centerSlot}>
-          <Pressable
+          <AnimatedPressable
             accessibilityRole="button"
             accessibilityLabel="管家，AI 聊天"
             accessibilityState={{ selected: chatSelected }}
             onPress={() => onChange('chat')}
+            onPressIn={centerPressIn}
+            onPressOut={centerPressOut}
             android_ripple={{
               color: theme.color.surface.pressed,
               borderless: false,
             }}
-            style={styles.centerPressable}
+            style={[styles.centerPressable, centerPressStyle]}
           >
             <View
               style={[
@@ -213,9 +274,14 @@ export function TabBar({ activeTab, onChange }: TabBarProps) {
             >
               管家
             </Text>
-          </Pressable>
+          </AnimatedPressable>
         </View>
-        {renderSideTab('me', '我的', 'circle-user-round')}
+        <SideTab
+          label="我的"
+          icon="circle-user-round"
+          selected={activeTab === 'me'}
+          onPress={() => onChange('me')}
+        />
       </View>
     </View>
   );

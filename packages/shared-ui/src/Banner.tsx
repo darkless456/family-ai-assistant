@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 
+import { AnimatedPressable, usePressScale } from './motion';
 import { useTheme } from './theme';
 
 export type BannerTone = 'info' | 'danger' | 'success';
@@ -21,6 +22,7 @@ export function Banner({
   accessibilityLabel,
 }: BannerProps) {
   const theme = useTheme();
+  const { pressStyle, onPressIn, onPressOut } = usePressScale(!onPress);
   const styles = useMemo(
     () =>
       StyleSheet.create({
@@ -60,17 +62,19 @@ export function Banner({
   }
 
   return (
-    <Pressable
+    <AnimatedPressable
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel ?? message}
       onPress={onPress}
+      onPressIn={onPressIn}
+      onPressOut={onPressOut}
       android_ripple={{
         color: theme.color.surface.pressed,
         borderless: false,
       }}
-      style={[styles.base, toneStyle]}
+      style={[styles.base, toneStyle, pressStyle]}
     >
       <Text style={[styles.text, toneTextStyle]}>{message}</Text>
-    </Pressable>
+    </AnimatedPressable>
   );
 }

@@ -1,11 +1,7 @@
 import { useMemo, type ReactNode } from 'react';
-import {
-  Pressable,
-  StyleSheet,
-  type StyleProp,
-  type ViewStyle,
-} from 'react-native';
+import { StyleSheet, type StyleProp, type ViewStyle } from 'react-native';
 
+import { AnimatedPressable, usePressScale } from './motion';
 import { useTheme } from './theme';
 
 export interface IconButtonProps {
@@ -36,6 +32,7 @@ export function IconButton({
   style,
 }: IconButtonProps) {
   const theme = useTheme();
+  const { pressStyle, pressed, onPressIn, onPressOut } = usePressScale(disabled);
   const styles = useMemo(
     () =>
       StyleSheet.create({
@@ -58,26 +55,29 @@ export function IconButton({
   );
 
   return (
-    <Pressable
+    <AnimatedPressable
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}
       accessibilityState={{ disabled }}
       disabled={disabled}
       onPress={onPress}
+      onPressIn={onPressIn}
+      onPressOut={onPressOut}
       hitSlop={theme.spacing.xs}
       android_ripple={{
         color: theme.color.surface.pressed,
         borderless: false,
       }}
-      style={({ pressed }) => [
+      style={[
         styles.base,
         variant === 'well' && styles.well,
         pressed && !disabled && styles.pressed,
         disabled && styles.disabled,
+        pressStyle,
         style,
       ]}
     >
       {icon}
-    </Pressable>
+    </AnimatedPressable>
   );
 }

@@ -1,7 +1,14 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 
-import { AppIcon, IconButton, TextField, useTheme } from '@family-ai/shared-ui';
+import {
+  AnimatedPressable,
+  AppIcon,
+  IconButton,
+  TextField,
+  usePressScale,
+  useTheme,
+} from '@family-ai/shared-ui';
 
 export interface ComposerProps {
   text: string;
@@ -38,6 +45,14 @@ export function Composer({
   // the grown height after the text is cleared programmatically on send,
   // so the box used to stay multi-line tall with only the placeholder in it.
   const [inputHeight, setInputHeight] = useState<number>(minHeight);
+  // One shared press scale for whichever circular action is mounted
+  // (send while idle, stop while streaming).
+  const {
+    pressStyle: actionPressStyle,
+    pressed: actionPressed,
+    onPressIn: actionPressIn,
+    onPressOut: actionPressOut,
+  } = usePressScale(!sending && !canSend);
 
   useEffect(() => {
     if (text === '') {
@@ -124,14 +139,17 @@ export function Composer({
         style={styles.input}
       />
       {sending ? (
-        <Pressable
+        <AnimatedPressable
           accessibilityRole="button"
           accessibilityLabel="停止生成"
           onPress={onStop}
-          style={({ pressed }) => [
+          onPressIn={actionPressIn}
+          onPressOut={actionPressOut}
+          style={[
             styles.actionButton,
             styles.stopButton,
-            pressed && styles.actionPressed,
+            actionPressed && styles.actionPressed,
+            actionPressStyle,
           ]}
         >
           <AppIcon
@@ -139,18 +157,21 @@ export function Composer({
             size={20}
             color={theme.color.danger.onDanger}
           />
-        </Pressable>
+        </AnimatedPressable>
       ) : (
-        <Pressable
+        <AnimatedPressable
           accessibilityRole="button"
           accessibilityLabel="发送"
           accessibilityState={{ disabled: !canSend }}
           disabled={!canSend}
           onPress={onSend}
-          style={({ pressed }) => [
+          onPressIn={actionPressIn}
+          onPressOut={actionPressOut}
+          style={[
             styles.actionButton,
             canSend ? styles.sendButton : styles.sendButtonDisabled,
-            pressed && canSend && styles.actionPressed,
+            actionPressed && canSend && styles.actionPressed,
+            actionPressStyle,
           ]}
         >
           <AppIcon
@@ -162,7 +183,7 @@ export function Composer({
                 : theme.color.text.tertiary
             }
           />
-        </Pressable>
+        </AnimatedPressable>
       )}
     </View>
   );

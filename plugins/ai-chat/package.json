@@ -19,7 +19,9 @@
   "dependencies": {
     "@family-ai/design-tokens": "workspace:*",
     "@family-ai/plugin-sdk": "workspace:*",
-    "@family-ai/shared-ui": "workspace:*"
+    "@family-ai/shared-ui": "workspace:*",
+    "react-native-gesture-handler": "~3.3.0",
+    "react-native-reanimated": "4.7.1"
   },
   "peerDependencies": {
     "react": "^19.0.0",

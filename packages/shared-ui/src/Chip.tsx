@@ -1,6 +1,5 @@
 import { useMemo } from 'react';
 import {
-  Pressable,
   StyleSheet,
   Text,
   type StyleProp,
@@ -8,6 +7,7 @@ import {
   type ViewStyle,
 } from 'react-native';
 
+import { AnimatedPressable, usePressScale } from './motion';
 import { useTheme } from './theme';
 
 export interface ChipProps {
@@ -31,6 +31,7 @@ export function Chip({
   textStyle,
 }: ChipProps) {
   const theme = useTheme();
+  const { pressStyle, pressed, onPressIn, onPressOut } = usePressScale(disabled);
   const styles = useMemo(
     () =>
       StyleSheet.create({
@@ -60,23 +61,26 @@ export function Chip({
   );
 
   return (
-    <Pressable
+    <AnimatedPressable
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel ?? label}
       accessibilityState={{ selected, disabled }}
       disabled={disabled}
       onPress={onPress}
+      onPressIn={onPressIn}
+      onPressOut={onPressOut}
       android_ripple={{
         color: theme.color.surface.pressed,
         borderless: false,
       }}
-      style={({ pressed }) => [
+      style={[
         styles.base,
         selected && styles.selected,
         pressed &&
           !disabled &&
           (selected ? styles.selectedPressed : styles.pressed),
         disabled && styles.disabled,
+        pressStyle,
         style,
       ]}
     >
@@ -86,6 +90,6 @@ export function Chip({
       >
         {label}
       </Text>
-    </Pressable>
+    </AnimatedPressable>
   );
 }

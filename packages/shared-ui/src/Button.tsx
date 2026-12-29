@@ -1,7 +1,6 @@
 import { useMemo } from 'react';
 import {
   ActivityIndicator,
-  Pressable,
   StyleSheet,
   Text,
   type StyleProp,
@@ -9,6 +8,7 @@ import {
   type ViewStyle,
 } from 'react-native';
 
+import { AnimatedPressable, usePressScale } from './motion';
 import { useTheme } from './theme';
 
 export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger';
@@ -40,6 +40,8 @@ export function Button({
 }: ButtonProps) {
   const theme = useTheme();
   const effectiveDisabled = disabled || loading;
+  const { pressStyle, pressed, onPressIn, onPressOut } =
+    usePressScale(effectiveDisabled);
 
   const styles = useMemo(
     () =>
@@ -128,19 +130,22 @@ export function Button({
       : theme.color.accent.primary;
 
   return (
-    <Pressable
+    <AnimatedPressable
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel ?? title}
       accessibilityState={{ disabled: effectiveDisabled, busy: loading }}
       disabled={effectiveDisabled}
       onPress={onPress}
+      onPressIn={onPressIn}
+      onPressOut={onPressOut}
       android_ripple={{ color: rippleColor, borderless: false }}
-      style={({ pressed }) => [
+      style={[
         styles.base,
         variantStyle,
         effectiveDisabled
           ? styles.disabled
           : pressed && pressedStyle,
+        pressStyle,
         style,
       ]}
     >
@@ -158,6 +163,6 @@ export function Button({
           {title}
         </Text>
       )}
-    </Pressable>
+    </AnimatedPressable>
   );
 }

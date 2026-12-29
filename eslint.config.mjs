@@ -103,9 +103,13 @@ const dependencyDirectionRule = {
       const exactWorkspace = Object.values(ROOT_PACKAGES).includes(pkg);
 
       if (zone.kind === 'plugin') {
-        const allowed = ['react', 'react-native', ...Object.values(ROOT_PACKAGES)];
+        // react-native-reanimated / -gesture-handler: platform-level
+        // animation/gesture primitives, allowed for plugin-internal
+        // interaction motion (e.g. session drawer drag); the theme root
+        // and shared components still come from host/shared-ui only.
+        const allowed = ['react', 'react-native', 'react-native-reanimated', 'react-native-gesture-handler', ...Object.values(ROOT_PACKAGES)];
         if (!allowed.includes(pkg)) {
-          report(node, `plugin "${zone.id}" may only depend on plugin-sdk/shared-ui/design-tokens (+ react/react-native), got "${specifier}"`);
+          report(node, `plugin "${zone.id}" may only depend on plugin-sdk/shared-ui/design-tokens (+ react/react-native/reanimated/gesture-handler), got "${specifier}"`);
         } else if (exactWorkspace && hasSubpath(specifier)) {
           report(node, `import the package entrypoint only, got "${specifier}"`);
         }
@@ -118,9 +122,12 @@ const dependencyDirectionRule = {
         // inside shared-ui (Screen/Sheet, re-exported as useSafeInsets for
         // Modal overlays); the host mounts SafeAreaProvider at the app
         // root and plugins never import it (conventions §2).
-        const allowed = ['react', 'react-native', 'lucide-react-native', 'react-native-svg', 'react-native-safe-area-context', ROOT_PACKAGES.tokens];
+        // react-native-reanimated/-gesture-handler: shared-value
+        // animation + gestures behind motion.ts/FadeRise/Sheet (the
+        // host mounts GestureHandlerRootView at the app root).
+        const allowed = ['react', 'react-native', 'lucide-react-native', 'react-native-svg', 'react-native-safe-area-context', 'react-native-reanimated', 'react-native-gesture-handler', ROOT_PACKAGES.tokens];
         if (!allowed.includes(pkg)) {
-          report(node, `shared-ui may only depend on design-tokens (+ react/react-native), got "${specifier}"`);
+          report(node, `shared-ui may only depend on design-tokens (+ react/react-native/reanimated/gesture-handler), got "${specifier}"`);
         } else if (pkg === ROOT_PACKAGES.tokens && hasSubpath(specifier)) {
           report(node, `import the package entrypoint only, got "${specifier}"`);
         }

@@ -1,5 +1,33 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { BackHandler, Keyboard, StyleSheet, Text, View } from 'react-native';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
+import {
+  BackHandler,
+  Keyboard,
+  StyleSheet,
+  Text,
+  View,
+  useWindowDimensions,
+  type StyleProp,
+  type ViewStyle,
+} from 'react-native';
+import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
+import Animated, {
+  cancelAnimation,
+  Easing as ReanimatedEasing,
+  interpolate,
+  runOnJS,
+  useAnimatedStyle,
+  useSharedValue,
+  withSpring,
+  withTiming,
+  type SharedValue,
+} from 'react-native-reanimated';
 
 import { StatusBar } from 'expo-status-bar';
 import {
@@ -11,8 +39,10 @@ import {
   AppBar,
   AppIcon,
   IconButton,
+  PageGround,
   Screen,
   ThemeProvider,
+  useReduceMotion,
   useSafeInsets,
   useTheme,
 } from '@family-ai/shared-ui';
@@ -36,6 +66,95 @@ type SecondaryPage =
   | { kind: 'pluginSettings'; pluginId: string }
   | { kind: 'gallery' }
   | null;
+
+/** Past this fraction of the width, releasing the edge swipe closes. */
+const SWIPE_BACK_CLOSE_FRACTION = 0.35;
+/** Rightward fling velocity (px/s) past which releasing closes. */
+const SWIPE_BACK_VELOCITY = 500;
+/** Leading-edge strip that captures the interactive swipe-back. */
+const SWIPE_BACK_EDGE_WIDTH = 20;
+
+/** Left-to-right tab order, used to pick the crossfade direction. */
+const TAB_ORDER: readonly HostTabId[] = ['family', 'chat', 'me'];
+const tabIndexOf = (tab: HostTabId) => TAB_ORDER.indexOf(tab);
+
+interface TabTransition {
+  from: HostTabId;
+  to: HostTabId;
+  /** +1 moving right (family -> chat -> me), -1 moving left. */
+  direction: 1 | -1;
+}
+
+interface TabPageViewProps {
+  tab: HostTabId;
+  activeTab: HostTabId;
+  transition: TabTransition | null;
+  progress: SharedValue<number>;
+  reduceMotion: boolean;
+  style?: StyleProp<ViewStyle>;
+  children: ReactNode;
+}
+
+/**
+ * One keep-alive tab page. Its animated style is a pure function of
+ * the shared transition progress: incoming fades/slides in above the
+ * outgoing page, uninvolved pages sit at opacity 0. Inactive pages
+ * leave the touch and accessibility trees.
+ */
+function TabPageView({
+  tab,
+  activeTab,
+  transition,
+  progress,
+  reduceMotion,
+  style,
+  children,
+}: TabPageViewProps) {
+  const isActive = activeTab === tab;
+  const animatedStyle = useAnimatedStyle(() => {
+    if (!transition) {
+      return { opacity: tab === activeTab ? 1 : 0, zIndex: tab === activeTab ? 1 : 0 };
+    }
+    if (tab === transition.to) {
+      return {
+        opacity: progress.value,
+        zIndex: 2,
+        transform: [
+          {
+            translateX: reduceMotion
+              ? 0
+              : interpolate(progress.value, [0, 1], [transition.direction * 12, 0]),
+          },
+        ],
+      };
+    }
+    if (tab === transition.from) {
+      return {
+        opacity: interpolate(progress.value, [0, 1], [1, 0]),
+        zIndex: 1,
+        transform: [
+          {
+            translateX: reduceMotion
+              ? 0
+              : interpolate(progress.value, [0, 1], [0, -transition.direction * 12]),
+          },
+        ],
+      };
+    }
+    return { opacity: 0, zIndex: 0 };
+  }, [transition, activeTab, tab, progress, reduceMotion]);
+
+  return (
+    <Animated.View
+      style={[style, animatedStyle]}
+      pointerEvents={isActive ? 'auto' : 'none'}
+      accessibilityElementsHidden={!isActive}
+      importantForAccessibility={isActive ? 'auto' : 'no-hide-descendants'}
+    >
+      {children}
+    </Animated.View>
+  );
+}
 
 /**
  * Generic plugin page assembler: render a plugin's `route` slot with the
@@ -196,7 +315,7 @@ function TabLoadingPlaceholder({ message }: { message: string }) {
     [theme],
   );
   return (
-    <Screen ground="gradient" bottomInset={false}>
+    <Screen ground="transparent" bottomInset={false}>
       <Text style={styles.message}>{message}</Text>
     </Screen>
   );
@@ -219,6 +338,22 @@ function HostShell() {
   });
   const [secondary, setSecondary] = useState<SecondaryPage>(null);
   const [keyboardVisible, setKeyboardVisible] = useState(false);
+  const { width: windowWidth } = useWindowDimensions();
+  // Page-transition animation state (shared values + motion tokens):
+  // `tabProgress` 0->1 drives the outgoing/incoming crossfade,
+  // `secondaryProgress` 0->1 drives the pushed page's slide-in (and
+  // the tab layer's parallax retreat behind it), and `tabBarProgress`
+  // 0->1 drives the tab bar sliding/fading instead of mounting.
+  const [tabTransition, setTabTransition] = useState<TabTransition | null>(
+    null,
+  );
+  const reduceMotion = useReduceMotion();
+  const tabProgress = useSharedValue(1);
+  const secondaryProgress = useSharedValue(0);
+  const secondaryClosingRef = useRef(false);
+  const swipeDragBase = useSharedValue(1);
+  // Landing tab is chat, where the bar is hidden, so it starts at 0.
+  const tabBarProgress = useSharedValue(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -277,19 +412,64 @@ function HostShell() {
           bottom: 0,
           left: 0,
         },
-        pageHidden: {
-          display: 'none',
+        tabBarHost: {
+          position: 'absolute',
+          left: 0,
+          right: 0,
+          bottom: 0,
+        },
+        secondaryLayer: {
+          position: 'absolute',
+          top: 0,
+          right: 0,
+          bottom: 0,
+          left: 0,
+          zIndex: 20,
+        },
+        swipeBackEdge: {
+          position: 'absolute',
+          top: 0,
+          bottom: 0,
+          left: 0,
+          width: SWIPE_BACK_EDGE_WIDTH,
         },
       }),
     [theme],
   );
 
-  const changeTab = useCallback((tab: HostTabId) => {
-    setActiveTab(tab);
-    setMountedTabs((prev) =>
-      prev[tab] ? prev : { ...prev, [tab]: true },
-    );
+  const settleTabTransition = useCallback((tab: HostTabId) => {
+    setTabTransition((cur) => (cur?.to === tab ? null : cur));
   }, []);
+
+  const changeTab = useCallback(
+    (tab: HostTabId) => {
+      if (tab === activeTab) return;
+      const direction: 1 | -1 =
+        tabIndexOf(tab) > tabIndexOf(activeTab) ? 1 : -1;
+      cancelAnimation(tabProgress);
+      tabProgress.value = 0;
+      setTabTransition({ from: activeTab, to: tab, direction });
+      setActiveTab(tab);
+      setMountedTabs((prev) =>
+        prev[tab] ? prev : { ...prev, [tab]: true },
+      );
+      tabProgress.value = withTiming(
+        1,
+        {
+          duration: reduceMotion
+            ? theme.motion.duration.quick
+            : theme.motion.duration.base,
+          easing: ReanimatedEasing.bezier(...theme.motion.easing.out),
+        },
+        (finished) => {
+          if (finished) {
+            runOnJS(settleTabTransition)(tab);
+          }
+        },
+      );
+    },
+    [activeTab, reduceMotion, theme, tabProgress, settleTabTransition],
+  );
 
   // Leaving the chat tab: the chat header's chevron (and Android
   // hardware back below) return here, to the family home tab where
@@ -300,6 +480,104 @@ function HostShell() {
     changeTab('family');
   }, [changeTab]);
 
+  // Pushed secondary pages slide in over the tab layer (which retreats
+  // slightly, see the pages container below). Closing animates out
+  // first and only then unmounts, so the exit mirrors the entrance;
+  // the closing ref makes a second back press during the exit a no-op.
+  const openSecondary = (page: Exclude<SecondaryPage, null>) => {
+    cancelAnimation(secondaryProgress);
+    secondaryClosingRef.current = false;
+    secondaryProgress.value = 0;
+    setSecondary(page);
+    secondaryProgress.value = withTiming(1, {
+      duration: reduceMotion
+        ? theme.motion.duration.quick
+        : theme.motion.duration.page,
+      easing: ReanimatedEasing.bezier(...theme.motion.easing.standard),
+    });
+  };
+
+  const finishCloseSecondary = useCallback(() => {
+    setSecondary(null);
+    secondaryClosingRef.current = false;
+  }, []);
+
+  const closeSecondary = useCallback(() => {
+    if (!secondary || secondaryClosingRef.current) return;
+    secondaryClosingRef.current = true;
+    secondaryProgress.value = withTiming(
+      0,
+      {
+        duration: reduceMotion
+          ? theme.motion.duration.quick
+          : theme.motion.duration.page,
+        easing: ReanimatedEasing.bezier(...theme.motion.easing.standard),
+      },
+      (finished) => {
+        if (finished) {
+          runOnJS(finishCloseSecondary)();
+        }
+      },
+    );
+  }, [
+    secondary,
+    reduceMotion,
+    theme,
+    secondaryProgress,
+    finishCloseSecondary,
+  ]);
+
+  // A swipe grab cancels any in-flight close so springing back to the
+  // open page re-arms the normal close paths.
+  const resetSecondaryClosing = useCallback(() => {
+    secondaryClosingRef.current = false;
+  }, []);
+
+  // Interactive swipe-back: a rightward drag from the pushed page's
+  // leading edge moves it with the finger on the UI thread (the tab
+  // layer's parallax follows the same progress value); releasing past
+  // the fraction / fling threshold closes through the normal animated
+  // exit, otherwise the page springs back. The 8px activation offset
+  // keeps vertical scrolls starting on the edge with the scroller.
+  const swipeBackGesture = useMemo(
+    () =>
+      Gesture.Pan()
+        .enabled(!reduceMotion)
+        .activeOffsetX(8)
+        .onBegin(() => {
+          cancelAnimation(secondaryProgress);
+          runOnJS(resetSecondaryClosing)();
+          swipeDragBase.value = secondaryProgress.value;
+        })
+        .onUpdate((event) => {
+          const next =
+            swipeDragBase.value -
+            event.translationX / Math.max(windowWidth, 1);
+          secondaryProgress.value = Math.min(1, Math.max(0, next));
+        })
+        .onEnd((event) => {
+          if (
+            event.translationX > windowWidth * SWIPE_BACK_CLOSE_FRACTION ||
+            (event.translationX > 24 && event.velocityX > SWIPE_BACK_VELOCITY)
+          ) {
+            runOnJS(closeSecondary)();
+          } else {
+            secondaryProgress.value = withSpring(1, {
+              damping: 20,
+              stiffness: 180,
+            });
+          }
+        }),
+    [
+      closeSecondary,
+      reduceMotion,
+      resetSecondaryClosing,
+      windowWidth,
+      secondaryProgress,
+      swipeDragBase,
+    ],
+  );
+
   const openPlugin = (pluginId: string) => {
     // The center tab hosts the chat route as a kept-alive page, so
     // dashboard entries for it switch tabs instead of pushing a
@@ -307,11 +585,9 @@ function HostShell() {
     if (pluginId === CHAT_PLUGIN_ID) {
       changeTab('chat');
     } else {
-      setSecondary({ kind: 'plugin', pluginId });
+      openSecondary({ kind: 'plugin', pluginId });
     }
   };
-
-  const closeSecondary = () => setSecondary(null);
 
   // Android hardware/gesture back mirrors the on-screen navigation
   // (previously nothing handled it, so it exited the app): close a
@@ -340,7 +616,7 @@ function HostShell() {
       return false;
     });
     return () => sub.remove();
-  }, [secondary, activeTab, keyboardVisible, backFromChat]);
+  }, [secondary, activeTab, keyboardVisible, backFromChat, closeSecondary]);
 
   let secondaryContent: ReactNode = null;
   if (secondary?.kind === 'gallery') {
@@ -368,7 +644,7 @@ function HostShell() {
   // safe-area inset + shell bottom margin + pill + center protrusion
   // + a breathing gap. The page grounds still bleed to the screen
   // edge behind the bar. Collapses to 0 while the keyboard is up
-  // (the bar unmounts then, and the composer hugs the keyboard).
+  // (the bar slides away then, and the composer hugs the keyboard).
   // On the chat tab the bar stays hidden entirely (focused
   // conversation surface; the chat header's back button — and
   // Android hardware back, see backFromChat — return to the family
@@ -386,78 +662,178 @@ function HostShell() {
         TAB_BAR_PILL_HEIGHT +
         TAB_BAR_CENTER_PROTRUSION;
 
+  // Distance the bar must travel to clear the bottom edge (pill +
+  // protruding center button + bottom padding), plus breathing room.
+  // The bar stays mounted and slides/fades instead of popping in/out
+  // when entering the chat tab or raising the keyboard.
+  const tabBarHideOffset =
+    TAB_BAR_PILL_HEIGHT +
+    TAB_BAR_CENTER_PROTRUSION +
+    insets.bottom +
+    theme.spacing.xs +
+    theme.spacing.sm;
+
+  useEffect(() => {
+    tabBarProgress.value = withTiming(tabBarVisible ? 1 : 0, {
+      duration: theme.motion.duration.quick,
+      easing: ReanimatedEasing.bezier(...theme.motion.easing.out),
+    });
+  }, [tabBarVisible, theme, tabBarProgress]);
+
+  // Layer styles driven by the shared secondary/tab-bar progress
+  // values (the per-tab crossfade lives in TabPageView).
+  const tabLayerAnimatedStyle = useAnimatedStyle(
+    () => ({
+      transform: reduceMotion
+        ? []
+        : [
+            {
+              translateX: interpolate(secondaryProgress.value, [0, 1], [0, -16]),
+            },
+            {
+              scale: interpolate(secondaryProgress.value, [0, 1], [1, 0.98]),
+            },
+          ],
+    }),
+    [reduceMotion, secondaryProgress],
+  );
+  const tabBarAnimatedStyle = useAnimatedStyle(
+    () => ({
+      opacity: tabBarProgress.value,
+      transform: reduceMotion
+        ? []
+        : [
+            {
+              translateY: interpolate(
+                tabBarProgress.value,
+                [0, 1],
+                [tabBarHideOffset, 0],
+              ),
+            },
+          ],
+    }),
+    [reduceMotion, tabBarProgress, tabBarHideOffset],
+  );
+  const secondaryAnimatedStyle = useAnimatedStyle(
+    () => ({
+      opacity: reduceMotion ? secondaryProgress.value : 1,
+      transform: [
+        {
+          translateX: reduceMotion
+            ? 0
+            : interpolate(secondaryProgress.value, [0, 1], [windowWidth, 0]),
+        },
+      ],
+    }),
+    [reduceMotion, secondaryProgress, windowWidth],
+  );
+
   const tabPage = (tab: HostTabId, content: ReactNode) => (
-    <View
-      style={[styles.page, activeTab === tab ? null : styles.pageHidden]}
-      pointerEvents={activeTab === tab ? 'auto' : 'none'}
+    <TabPageView
+      tab={tab}
+      activeTab={activeTab}
+      transition={tabTransition}
+      progress={tabProgress}
+      reduceMotion={reduceMotion}
+      style={styles.page}
     >
       {content}
-    </View>
+    </TabPageView>
   );
 
   return (
     <View style={styles.root}>
-      {secondaryContent ?? (
-        <>
-          <View style={styles.pages}>
-            {tabPage(
-              'family',
-              <FamilyDashboardScreen
-                host={host}
-                error={error}
-                gatewayCount={gatewayCount}
-                bottomContentInset={tabBarReserve}
-                onOpenPlugin={openPlugin}
-                onOpenGatewaySettings={() =>
-                  setSecondary({
-                    kind: 'pluginSettings',
-                    pluginId: CHAT_PLUGIN_ID,
-                  })
-                }
-              />,
-            )}
-            {mountedTabs.chat
-              ? tabPage(
-                  'chat',
-                  host ? (
-                    <PluginRouteHost
-                      host={host}
-                      pluginId={CHAT_PLUGIN_ID}
-                      embedded
-                      bottomContentInset={tabBarReserve}
-                      onBack={backFromChat}
-                    />
-                  ) : (
-                    <TabLoadingPlaceholder message="正在启动家庭管家…" />
-                  ),
-                )
-              : null}
-            {mountedTabs.me
-              ? tabPage(
-                  'me',
-                  host ? (
-                    <ProfileScreen
-                      host={host}
-                      gatewayCount={gatewayCount}
-                      bottomContentInset={tabBarReserve}
-                      onOpenPluginSettings={(pluginId) =>
-                        setSecondary({ kind: 'pluginSettings', pluginId })
-                      }
-                      onOpenGallery={() =>
-                        setSecondary({ kind: 'gallery' })
-                      }
-                    />
-                  ) : (
-                    <TabLoadingPlaceholder message="正在启动家庭管家…" />
-                  ),
-                )
-              : null}
-          </View>
-          {tabBarVisible ? (
-            <TabBar activeTab={activeTab} onChange={changeTab} />
-          ) : null}
-        </>
-      )}
+      {/* One fixed gradient behind every tab page: family/chat pages
+          render transparent over it, so tab crossfades animate content
+          only and never repaint a second gradient. Pushed secondary
+          pages carry their own opaque grounds above it. */}
+      <PageGround />
+      {/* Tab layer: retreats slightly (parallax) while a secondary
+          page is pushed over it. */}
+      <Animated.View style={[styles.pages, tabLayerAnimatedStyle]}>
+        {tabPage(
+          'family',
+          <FamilyDashboardScreen
+            host={host}
+            error={error}
+            gatewayCount={gatewayCount}
+            bottomContentInset={tabBarReserve}
+            onOpenPlugin={openPlugin}
+            onOpenGatewaySettings={() =>
+              openSecondary({
+                kind: 'pluginSettings',
+                pluginId: CHAT_PLUGIN_ID,
+              })
+            }
+            isActive={activeTab === 'family'}
+          />,
+        )}
+        {mountedTabs.chat
+          ? tabPage(
+              'chat',
+              host ? (
+                <PluginRouteHost
+                  host={host}
+                  pluginId={CHAT_PLUGIN_ID}
+                  embedded
+                  bottomContentInset={tabBarReserve}
+                  onBack={backFromChat}
+                />
+              ) : (
+                <TabLoadingPlaceholder message="正在启动家庭管家…" />
+              ),
+            )
+          : null}
+        {mountedTabs.me
+          ? tabPage(
+              'me',
+              host ? (
+                <ProfileScreen
+                  host={host}
+                  gatewayCount={gatewayCount}
+                  bottomContentInset={tabBarReserve}
+                  onOpenPluginSettings={(pluginId) =>
+                    openSecondary({ kind: 'pluginSettings', pluginId })
+                  }
+                  onOpenGallery={() => openSecondary({ kind: 'gallery' })}
+                  isActive={activeTab === 'me'}
+                />
+              ) : (
+                <TabLoadingPlaceholder message="正在启动家庭管家…" />
+              ),
+            )
+          : null}
+      </Animated.View>
+
+      {/* Always mounted; slides/fades away on the chat tab and while
+          the keyboard is up instead of popping out of existence. */}
+      <Animated.View
+        style={[styles.tabBarHost, tabBarAnimatedStyle]}
+        pointerEvents={tabBarVisible ? 'auto' : 'none'}
+        accessibilityElementsHidden={!tabBarVisible}
+        importantForAccessibility={
+          tabBarVisible ? 'auto' : 'no-hide-descendants'
+        }
+      >
+        <TabBar activeTab={activeTab} onChange={changeTab} />
+      </Animated.View>
+
+      {/* Pushed page layer, above both the tab pages and the bar. */}
+      {secondaryContent ? (
+        <Animated.View style={[styles.secondaryLayer, secondaryAnimatedStyle]}>
+          {secondaryContent}
+          {/* Transparent leading-edge strip capturing swipe-back;
+              sits above the page content, and its activation offset
+              keeps vertical scrolls with the page scroller. */}
+          <GestureDetector gesture={swipeBackGesture}>
+            <View
+              style={styles.swipeBackEdge}
+              accessibilityElementsHidden
+              importantForAccessibility="no-hide-descendants"
+            />
+          </GestureDetector>
+        </Animated.View>
+      ) : null}
     </View>
   );
 }
@@ -474,13 +850,17 @@ function ThemedStatusBar() {
 
 export default function App() {
   return (
-    // Native safe-area insets for Screen; initialWindowMetrics seeds the
-    // first frame synchronously from native constants (no 0-inset flash).
-    <SafeAreaProvider initialMetrics={initialWindowMetrics}>
-      <ThemeProvider>
-        <ThemedStatusBar />
-        <HostShell />
-      </ThemeProvider>
-    </SafeAreaProvider>
+    // GestureHandlerRootView hosts every GestureDetector (swipe-back,
+    // sheet/drawer drags). Inside it, native safe-area insets for
+    // Screen; initialWindowMetrics seeds the first frame synchronously
+    // from native constants (no 0-inset flash).
+    <GestureHandlerRootView style={{ flex: 1 }}>
+      <SafeAreaProvider initialMetrics={initialWindowMetrics}>
+        <ThemeProvider>
+          <ThemedStatusBar />
+          <HostShell />
+        </ThemeProvider>
+      </SafeAreaProvider>
+    </GestureHandlerRootView>
   );
 }

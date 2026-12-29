@@ -10,3 +10,5 @@ export * from './EmptyState';
 export * from './List';
 export * from './Sheet';
 export * from './Card';
+export * from './motion';
+export * from './FadeRise';

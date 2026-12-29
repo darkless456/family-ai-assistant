@@ -6,6 +6,7 @@ import {
   AppIcon,
   type AppIconName,
   Banner,
+  FadeRise,
   IconWell,
   ListRow,
   Screen,
@@ -52,6 +53,12 @@ export interface FamilyDashboardScreenProps {
   onOpenPlugin: (pluginId: string) => void;
   /** Opens the model gateway configuration (chat plugin settings page). */
   onOpenGatewaySettings?: () => void;
+  /**
+   * Whether the host shell currently shows this tab. The dashboard is
+   * mounted at cold start behind the chat landing tab, so its entrance
+   * waits for first activation instead of playing unseen. Defaults true.
+   */
+  isActive?: boolean;
 }
 
 /**
@@ -67,6 +74,7 @@ export function FamilyDashboardScreen({
   bottomContentInset,
   onOpenPlugin,
   onOpenGatewaySettings,
+  isActive = true,
 }: FamilyDashboardScreenProps) {
   const theme = useTheme();
 
@@ -115,10 +123,15 @@ export function FamilyDashboardScreen({
       : '';
 
   return (
-    <Screen ground="gradient" bottomInset={false}>
+    // Transparent ground: the host shell paints one fixed gradient
+    // behind its tab pages, so this page crossfades over it instead
+    // of repainting its own gradient on every tab switch.
+    <Screen ground="transparent" bottomInset={false}>
       <ScrollView contentContainerStyle={styles.container}>
-        <Text style={styles.title}>家庭AI管家</Text>
-        <Text style={styles.subtitle}>今天想让管家帮什么忙？</Text>
+        <FadeRise active={isActive} index={0}>
+          <Text style={styles.title}>家庭AI管家</Text>
+          <Text style={styles.subtitle}>今天想让管家帮什么忙？</Text>
+        </FadeRise>
         {error ? (
           <View style={{ marginTop: theme.spacing.md }}>
             <Banner tone="danger" message={`宿主启动失败：${error}`} />
@@ -140,6 +153,7 @@ export function FamilyDashboardScreen({
               <Text style={styles.message}>{gatewayGuidance}</Text>
             ) : null}
             {onOpenGatewaySettings ? (
+              <FadeRise active={isActive} index={1}>
               <Section
                 card
                 title="AI 网关"
@@ -167,21 +181,27 @@ export function FamilyDashboardScreen({
                   onPress={onOpenGatewaySettings}
                 />
               </Section>
+              </FadeRise>
             ) : null}
             <Section
               title="家庭看板"
               style={{ marginTop: theme.spacing.lg }}
             >
               <View style={styles.cards}>
-                {homeCards.map((card) => (
-                  <PluginHomeCardHost
+                {homeCards.map((card, cardIndex) => (
+                  <FadeRise
                     key={card.pluginId}
-                    host={host}
-                    pluginId={card.pluginId}
-                    onPress={() => onOpenPlugin(card.pluginId)}
-                  />
+                    active={isActive}
+                    index={cardIndex + 2}
+                  >
+                    <PluginHomeCardHost
+                      host={host}
+                      pluginId={card.pluginId}
+                      onPress={() => onOpenPlugin(card.pluginId)}
+                    />
+                  </FadeRise>
                 ))}
-                {fallbackPlugins.map((plugin) => {
+                {fallbackPlugins.map((plugin, pluginIndex) => {
                   const manifestIcon = plugin.manifest.icon;
                   const iconName: AppIconName =
                     manifestIcon &&
@@ -190,8 +210,12 @@ export function FamilyDashboardScreen({
                       : 'sparkles';
                   const isChat = iconName === 'message-circle';
                   return (
-                    <ListRow
+                    <FadeRise
                       key={plugin.manifest.id}
+                      active={isActive}
+                      index={homeCards.length + 2 + pluginIndex}
+                    >
+                    <ListRow
                       title={plugin.manifest.name}
                       subtitle={`${plugin.manifest.id} · v${plugin.manifest.version}`}
                       accessibilityLabel={`打开${plugin.manifest.name}`}
@@ -216,6 +240,7 @@ export function FamilyDashboardScreen({
                       }
                       onPress={() => onOpenPlugin(plugin.manifest.id)}
                     />
+                    </FadeRise>
                   );
                 })}
               </View>

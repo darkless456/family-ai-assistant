@@ -1,6 +1,5 @@
 import { useMemo, type ReactNode } from 'react';
 import {
-  Pressable,
   StyleSheet,
   Text,
   View,
@@ -10,6 +9,7 @@ import {
 
 import { Card } from './Card';
 import { AppIcon } from './Icon';
+import { AnimatedPressable, usePressScale } from './motion';
 import { useTheme } from './theme';
 
 export interface SectionProps {
@@ -74,6 +74,7 @@ export function ListRow({
   style,
 }: ListRowProps) {
   const theme = useTheme();
+  const { pressStyle, pressed, onPressIn, onPressOut } = usePressScale(disabled);
   const styles = useMemo(
     () =>
       StyleSheet.create({
@@ -144,25 +145,28 @@ export function ListRow({
   }
 
   return (
-    <Pressable
+    <AnimatedPressable
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel ?? title}
       accessibilityState={{ selected, disabled }}
       disabled={disabled}
       onPress={onPress}
+      onPressIn={onPressIn}
+      onPressOut={onPressOut}
       android_ripple={{
         color: theme.color.surface.pressed,
         borderless: false,
       }}
-      style={({ pressed }) => [
+      style={[
         styles.base,
         selected && styles.selected,
         pressed && !disabled && styles.pressed,
         disabled && styles.disabled,
+        pressStyle,
         style,
       ]}
     >
       {content}
-    </Pressable>
+    </AnimatedPressable>
   );
 }

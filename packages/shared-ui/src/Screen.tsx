@@ -47,11 +47,14 @@ export interface ScreenProps {
   /** Optional top bar; use AppBar for the standard pattern. */
   header?: ReactNode;
   /**
-   * Page ground: flat `canvas` (default, task/form pages) or the
-   * `gradient` PageGround (home landing, chat conversation). The
-   * ground always bleeds edge-to-edge; only content is inset.
+   * Page ground: flat `canvas` (default, task/form pages), the
+   * `gradient` PageGround (home landing, chat conversation), or
+   * `transparent` (no fill — the host shell paints one fixed gradient
+   * behind its tab pages, so tab switches crossfade content over a
+   * stationary ground instead of repainting two page gradients).
+   * The ground always bleeds edge-to-edge; only content is inset.
    */
-  ground?: 'canvas' | 'gradient';
+  ground?: 'canvas' | 'gradient' | 'transparent';
   /**
    * Apply the bottom safe-area inset to content (default true).
    * Pages embedded in a host shell that owns the bottom chrome
@@ -98,7 +101,8 @@ export function Screen({
         // the inner content view alone is inset by the safe area.
         container: {
           flex: 1,
-          backgroundColor: theme.color.canvas,
+          backgroundColor:
+            ground === 'transparent' ? 'transparent' : theme.color.canvas,
         },
         content: {
           flex: 1,
@@ -108,7 +112,7 @@ export function Screen({
           paddingRight: insets.right,
         },
       }),
-    [theme, insets, bottomInset],
+    [theme, insets, bottomInset, ground],
   );
 
   return (

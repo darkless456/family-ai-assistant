@@ -3,13 +3,13 @@ import {
   FlatList,
   KeyboardAvoidingView,
   Platform,
-  Pressable,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
 
 import {
+  AnimatedPressable,
   AppIcon,
   Banner,
   EmptyState,
@@ -17,6 +17,7 @@ import {
   IconWell,
   LoadingState,
   Screen,
+  usePressScale,
   useTheme,
 } from '@family-ai/shared-ui';
 
@@ -42,6 +43,12 @@ export function ChatScreen(props: RouteSlotProps) {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [attachHint, setAttachHint] = useState<string | null>(null);
+  const {
+    pressStyle: headerPressStyle,
+    pressed: headerPressed,
+    onPressIn: headerPressIn,
+    onPressOut: headerPressOut,
+  } = usePressScale(false);
 
   // Send-time profile validation failure opens the picker (design §5.3).
   useEffect(() => {
@@ -122,7 +129,7 @@ export function ChatScreen(props: RouteSlotProps) {
 
   if (!ctx) {
     return (
-      <Screen ground="gradient">
+      <Screen ground={props.embedded ? 'transparent' : 'gradient'}>
         <EmptyState title="插件未启用" />
       </Screen>
     );
@@ -130,7 +137,7 @@ export function ChatScreen(props: RouteSlotProps) {
 
   if (!chat.ready) {
     return (
-      <Screen ground="gradient">
+      <Screen ground={props.embedded ? 'transparent' : 'gradient'}>
         <LoadingState />
       </Screen>
     );
@@ -155,7 +162,9 @@ export function ChatScreen(props: RouteSlotProps) {
 
   return (
     <Screen
-      ground="gradient"
+      // Embedded in the host tab shell the fixed shell gradient shows
+      // through; standalone (pushed) keeps its own gradient ground.
+      ground={props.embedded ? 'transparent' : 'gradient'}
       bottomInset={!props.embedded}
       header={
         <View style={styles.header}>
@@ -169,13 +178,16 @@ export function ChatScreen(props: RouteSlotProps) {
           ) : (
             <View style={styles.headerSpacer} />
           )}
-          <Pressable
+          <AnimatedPressable
             accessibilityRole="button"
             accessibilityLabel={`选择模型与思考深度，当前 ${shortModelName(chat.selection.modelId)}，${THINKING_LABELS[chat.selection.thinkingLevel]}`}
             onPress={() => setPickerOpen(true)}
-            style={({ pressed }) => [
+            onPressIn={headerPressIn}
+            onPressOut={headerPressOut}
+            style={[
               styles.headerSelector,
-              pressed && styles.headerSelectorPressed,
+              headerPressed && styles.headerSelectorPressed,
+              headerPressStyle,
             ]}
           >
             <Text style={styles.headerTitle} numberOfLines={1}>
@@ -191,7 +203,7 @@ export function ChatScreen(props: RouteSlotProps) {
                 color={theme.color.text.tertiary}
               />
             </View>
-          </Pressable>
+          </AnimatedPressable>
           <IconButton
             variant="well"
             accessibilityLabel="会话列表"

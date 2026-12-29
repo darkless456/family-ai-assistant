@@ -1,3 +1,4 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Modal,
@@ -6,9 +7,22 @@ import {
   StyleSheet,
   Text,
   View,
+  useWindowDimensions,
 } from 'react-native';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import Animated, {
+  cancelAnimation,
+  Easing,
+  interpolate,
+  runOnJS,
+  useAnimatedStyle,
+  useSharedValue,
+  withSpring,
+  withTiming,
+} from 'react-native-reanimated';
 
 import {
+  AnimatedPressable,
   AppIcon,
   Button,
   EmptyState,
@@ -21,6 +35,10 @@ import {
 
 import { formatSessionListTime, shortModelName } from '../domain';
 import type { ChatSession } from '../types';
+
+/** Panel width: 85% of the window, capped (mirrors the panel style). */
+const PANEL_WIDTH_FRACTION = 0.85;
+const PANEL_MAX_WIDTH = 340;
 
 export interface SessionDrawerProps {
   visible: boolean;
@@ -66,14 +84,20 @@ export function SessionDrawer({
 }: SessionDrawerProps) {
   const theme = useTheme();
   const insets = useSafeInsets();
+  const { width: windowWidth } = useWindowDimensions();
+  // Numeric panel width (85% capped): the GestureDetector wrapper
+  // makes a percentage width resolve against an indefinite parent.
+  const panelWidth = Math.min(
+    windowWidth * PANEL_WIDTH_FRACTION,
+    PANEL_MAX_WIDTH,
+  );
   const styles = StyleSheet.create({
     backdrop: {
       flex: 1,
       flexDirection: 'row',
     },
     panel: {
-      width: '85%',
-      maxWidth: 340,
+      width: panelWidth,
       backgroundColor: theme.color.page,
       borderTopRightRadius: theme.radius.sheet,
       borderBottomRightRadius: theme.radius.sheet,
@@ -87,8 +111,9 @@ export function SessionDrawer({
     },
     panelScrim: {
       flex: 1,
+      // Opacity comes from the animated scrim style (fades with the
+      // panel), not a static value.
       backgroundColor: theme.color.text.primary,
-      opacity: 0.35,
     },
     header: {
       flexDirection: 'row',
@@ -119,6 +144,97 @@ export function SessionDrawer({
     },
   });
 
+  // Horizontal slide-in/out on a shared progress value (the Modal
+  // itself never animates now: `animationType="none"` plus our own
+  // exit keeps the native hardware-back consumption of a visible
+  // Modal while the panel exits sideways before unmounting).
+  const progress = useSharedValue(0);
+  const dragBase = useSharedValue(1);
+  const [mounted, setMounted] = useState(false);
+  const mountedRef = useRef(false);
+  const finishExit = useCallback((value: boolean) => {
+    mountedRef.current = value;
+    setMounted(value);
+  }, []);
+
+  useEffect(() => {
+    if (visible) {
+      mountedRef.current = true;
+      setMounted(true);
+      cancelAnimation(progress);
+      progress.value = 0;
+      progress.value = withTiming(1, {
+        duration: theme.motion.duration.base,
+        easing: Easing.bezier(...theme.motion.easing.out),
+      });
+    } else if (mountedRef.current) {
+      progress.value = withTiming(
+        0,
+        {
+          duration: theme.motion.duration.quick,
+          easing: Easing.bezier(...theme.motion.easing.in),
+        },
+        (finished) => {
+          if (finished) {
+            runOnJS(finishExit)(false);
+          }
+        },
+      );
+    }
+  }, [visible, progress, theme, finishExit]);
+
+  const panelAnimatedStyle = useAnimatedStyle(
+    () => ({
+      transform: [
+        {
+          translateX: interpolate(
+            progress.value,
+            [0, 1],
+            [-panelWidth, 0],
+          ),
+        },
+      ],
+    }),
+    [panelWidth, progress],
+  );
+  const scrimAnimatedStyle = useAnimatedStyle(
+    () => ({
+      opacity: interpolate(progress.value, [0, 1], [0, 0.35]),
+    }),
+    [progress],
+  );
+
+  // Leftward drag on the panel follows the finger; releasing past
+  // the fraction/fling threshold closes (through the parent's
+  // visible flag, so the exit animation above plays), else springs
+  // back. Vertical list scrolls fail this gesture via failOffsetY.
+  const panGesture = useMemo(
+    () =>
+      Gesture.Pan()
+        .activeOffsetX(-12)
+        .failOffsetY([-14, 14])
+        .onBegin(() => {
+          cancelAnimation(progress);
+          dragBase.value = progress.value;
+        })
+        .onUpdate((event) => {
+          const next =
+            dragBase.value + event.translationX / Math.max(panelWidth, 1);
+          progress.value = Math.min(1, Math.max(0, next));
+        })
+        .onEnd((event) => {
+          if (
+            event.translationX < -panelWidth * 0.35 ||
+            (event.translationX < -24 && event.velocityX < -500)
+          ) {
+            runOnJS(onClose)();
+          } else {
+            progress.value = withSpring(1, { damping: 22, stiffness: 200 });
+          }
+        }),
+    [onClose, panelWidth, progress, dragBase],
+  );
+
   const confirmDelete = (session: ChatSession): void => {
     Alert.alert('删除会话', `确定删除「${session.title}」吗？`, [
       { text: '取消', style: 'cancel' },
@@ -132,13 +248,14 @@ export function SessionDrawer({
 
   return (
     <Modal
-      visible={visible}
+      visible={mounted}
       transparent
-      animationType="slide"
+      animationType="none"
       onRequestClose={onClose}
     >
       <View style={styles.backdrop}>
-        <View style={styles.panel}>
+        <GestureDetector gesture={panGesture}>
+        <Animated.View style={[styles.panel, panelAnimatedStyle]}>
           <View style={styles.header}>
             <Text style={styles.title}>会话</Text>
             <IconButton
@@ -232,12 +349,13 @@ export function SessionDrawer({
               </ScrollView>
             </>
           )}
-        </View>
-        <Pressable
+        </Animated.View>
+        </GestureDetector>
+        <AnimatedPressable
           accessibilityRole="button"
           accessibilityLabel="关闭会话列表"
           onPress={onClose}
-          style={styles.panelScrim}
+          style={[styles.panelScrim, scrimAnimatedStyle]}
         />
       </View>
     </Modal>

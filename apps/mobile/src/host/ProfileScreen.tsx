@@ -7,6 +7,7 @@ import {
   AppIcon,
   type AppIconName,
   Card,
+  FadeRise,
   IconWell,
   ListRow,
   Screen,
@@ -26,6 +27,11 @@ export interface ProfileScreenProps {
   bottomContentInset: number;
   onOpenPluginSettings: (pluginId: string) => void;
   onOpenGallery: () => void;
+  /**
+   * Whether the host shell currently shows this tab; the entrance
+   * plays on first activation only. Defaults true.
+   */
+  isActive?: boolean;
 }
 
 /**
@@ -41,6 +47,7 @@ export function ProfileScreen({
   bottomContentInset,
   onOpenPluginSettings,
   onOpenGallery,
+  isActive = true,
 }: ProfileScreenProps) {
   const theme = useTheme();
 
@@ -134,6 +141,7 @@ export function ProfileScreen({
       header={<AppBar title="我的" />}
     >
       <ScrollView contentContainerStyle={styles.content}>
+        <FadeRise active={isActive} index={0}>
         <Card>
           <View style={styles.accountRow}>
             <View style={styles.avatar}>
@@ -151,7 +159,9 @@ export function ProfileScreen({
             </View>
           </View>
         </Card>
+        </FadeRise>
 
+        <FadeRise active={isActive} index={1}>
         <Section card title="家庭管理">
           <View style={styles.rows}>
             <ListRow
@@ -166,7 +176,9 @@ export function ProfileScreen({
             />
           </View>
         </Section>
+        </FadeRise>
 
+        <FadeRise active={isActive} index={2}>
         <Section card title="管家设置">
           <View style={styles.rows}>
             <ListRow
@@ -202,8 +214,10 @@ export function ProfileScreen({
             ))}
           </View>
         </Section>
+        </FadeRise>
 
         {__DEV__ ? (
+          <FadeRise active={isActive} index={3}>
           <Section card title="开发">
             <ListRow
               title="组件展厅（开发）"
@@ -212,6 +226,7 @@ export function ProfileScreen({
               onPress={onOpenGallery}
             />
           </Section>
+          </FadeRise>
         ) : null}
       </ScrollView>
     </Screen>

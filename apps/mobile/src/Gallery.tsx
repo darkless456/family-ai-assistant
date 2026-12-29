@@ -9,6 +9,7 @@ import {
   Card,
   Chip,
   EmptyState,
+  FadeRise,
   IconButton,
   IconWell,
   ListRow,
@@ -271,6 +272,22 @@ export function Gallery({ onBack }: { onBack: () => void }) {
           >
             <Text style={styles.demoText}>Sheet 内容区，点遮罩或关闭按钮退出。</Text>
           </Sheet>
+        </Section>
+
+        <Section title="FadeRise（入场动效）">
+          <View style={styles.listStack}>
+            <FadeRise index={0}>
+              <Text style={styles.demoText}>首项（无延迟）：淡入 + 上浮 6dp</Text>
+            </FadeRise>
+            <FadeRise index={1}>
+              <Text style={styles.demoText}>次项（延迟 40ms）</Text>
+            </FadeRise>
+            <FadeRise index={2}>
+              <Text style={styles.demoText}>
+                再次进入页面不重播；开启系统减少动态效果时仅淡化。共享控件按压缩放 0.96。
+              </Text>
+            </FadeRise>
+          </View>
         </Section>
 
         <Section title="EmptyState / LoadingState">
