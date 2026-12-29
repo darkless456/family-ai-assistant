@@ -47,6 +47,12 @@ export interface SessionDrawerProps {
  * 发送), and the voice-wash empty state from the chat landing. As a
  * Modal it renders outside `Screen`, so it clears the system bars via
  * `useSafeInsets` instead of sliding under the status bar.
+ *
+ * Every row carries the same leading message tile so titles stay
+ * aligned; the active session is marked by the selected wash plus a
+ * filled accent tile, not a lone leading check (which indented only
+ * that row and duplicated the wash). This is a navigation list, not
+ * a picker — the trailing-check convention lives in ModelPickerSheet.
  */
 export function SessionDrawer({
   visible,
@@ -183,13 +189,23 @@ export function SessionDrawer({
                       disabled={busy}
                       hideChevron
                       leading={
-                        active ? (
+                        <IconWell
+                          backgroundColor={
+                            active
+                              ? theme.color.accent.primary
+                              : theme.color.surface.inset
+                          }
+                        >
                           <AppIcon
-                            name="check"
-                            size={18}
-                            color={theme.color.accent.primary}
+                            name="message-circle"
+                            size={20}
+                            color={
+                              active
+                                ? theme.color.accent.onAccent
+                                : theme.color.text.secondary
+                            }
                           />
-                        ) : undefined
+                        </IconWell>
                       }
                       trailing={
                         <Pressable

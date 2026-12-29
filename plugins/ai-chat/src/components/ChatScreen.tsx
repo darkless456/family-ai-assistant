@@ -273,8 +273,10 @@ export function ChatScreen(props: RouteSlotProps) {
         }
       />
 
-      {/* Embedded in the host tab shell, reserve the overlay tab
-          bar's height below the composer (host-measured, dp). */}
+      {/* Embedded in the host tab shell, reserve the host-measured
+          bottom spacing below the composer (dp): the overlay tab
+          bar's height, or just the safe-area inset on this tab,
+          where the host hides the bar. */}
       <View
         style={
           props.embedded && props.bottomContentInset

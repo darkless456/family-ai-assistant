@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { Keyboard, StyleSheet, Text, View } from 'react-native';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { BackHandler, Keyboard, StyleSheet, Text, View } from 'react-native';
 
 import { StatusBar } from 'expo-status-bar';
 import {
@@ -284,12 +284,21 @@ function HostShell() {
     [theme],
   );
 
-  const changeTab = (tab: HostTabId) => {
+  const changeTab = useCallback((tab: HostTabId) => {
     setActiveTab(tab);
     setMountedTabs((prev) =>
       prev[tab] ? prev : { ...prev, [tab]: true },
     );
-  };
+  }, []);
+
+  // Leaving the chat tab: the chat header's chevron (and Android
+  // hardware back below) return here, to the family home tab where
+  // the tab bar reappears. Dismiss the keyboard first so it does
+  // not float over the destination page.
+  const backFromChat = useCallback(() => {
+    Keyboard.dismiss();
+    changeTab('family');
+  }, [changeTab]);
 
   const openPlugin = (pluginId: string) => {
     // The center tab hosts the chat route as a kept-alive page, so
@@ -303,6 +312,35 @@ function HostShell() {
   };
 
   const closeSecondary = () => setSecondary(null);
+
+  // Android hardware/gesture back mirrors the on-screen navigation
+  // (previously nothing handled it, so it exited the app): close a
+  // pushed secondary page, else leave the chat tab exactly like its
+  // header chevron — with the tab bar hidden there, that chevron is
+  // the only visible way out, and the two must agree. On the family/
+  // me root tabs the press falls through to the system (exit).
+  // Visible RN Modals (session drawer, model picker) consume the
+  // press natively before this JS handler runs.
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      // Keyboard up: the first press only dismisses it (Android
+      // convention); the next press navigates as below.
+      if (keyboardVisible) {
+        Keyboard.dismiss();
+        return true;
+      }
+      if (secondary) {
+        closeSecondary();
+        return true;
+      }
+      if (activeTab === 'chat') {
+        backFromChat();
+        return true;
+      }
+      return false;
+    });
+    return () => sub.remove();
+  }, [secondary, activeTab, keyboardVisible, backFromChat]);
 
   let secondaryContent: ReactNode = null;
   if (secondary?.kind === 'gallery') {
@@ -331,12 +369,22 @@ function HostShell() {
   // + a breathing gap. The page grounds still bleed to the screen
   // edge behind the bar. Collapses to 0 while the keyboard is up
   // (the bar unmounts then, and the composer hugs the keyboard).
+  // On the chat tab the bar stays hidden entirely (focused
+  // conversation surface; the chat header's back button — and
+  // Android hardware back, see backFromChat — return to the family
+  // tab), so its reserve collapses to just the safe-area
+  // inset — the composer keeps its own bottom margin on top of it,
+  // matching the standalone (non-embedded) chat spacing.
+  const onChatTab = activeTab === 'chat';
+  const tabBarVisible = !keyboardVisible && !onChatTab;
   const tabBarReserve = keyboardVisible
     ? 0
-    : insets.bottom +
-      theme.spacing.xs * 2 +
-      TAB_BAR_PILL_HEIGHT +
-      TAB_BAR_CENTER_PROTRUSION;
+    : onChatTab
+      ? insets.bottom
+      : insets.bottom +
+        theme.spacing.xs * 2 +
+        TAB_BAR_PILL_HEIGHT +
+        TAB_BAR_CENTER_PROTRUSION;
 
   const tabPage = (tab: HostTabId, content: ReactNode) => (
     <View
@@ -377,7 +425,7 @@ function HostShell() {
                       pluginId={CHAT_PLUGIN_ID}
                       embedded
                       bottomContentInset={tabBarReserve}
-                      onBack={() => changeTab('family')}
+                      onBack={backFromChat}
                     />
                   ) : (
                     <TabLoadingPlaceholder message="正在启动家庭管家…" />
@@ -405,7 +453,7 @@ function HostShell() {
                 )
               : null}
           </View>
-          {!keyboardVisible ? (
+          {tabBarVisible ? (
             <TabBar activeTab={activeTab} onChange={changeTab} />
           ) : null}
         </>

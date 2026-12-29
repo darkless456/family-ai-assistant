@@ -66,8 +66,10 @@ export interface RouteSlotProps {
   /**
    * Host-measured bottom spacing (dp) the embedded page must reserve
    * below its bottom content for the shell's overlay tab bar, whose
-   * height only the host knows. 0/absent when not embedded or when
-   * the bar is hidden (keyboard up).
+   * height only the host knows. Absent when not embedded; 0 while
+   * the keyboard is up (the bar unmounts then); on the chat tab,
+   * where the host hides the bar, it is just the bottom safe-area
+   * inset so the composer still clears the system bar.
    */
   bottomContentInset?: number;
 }
