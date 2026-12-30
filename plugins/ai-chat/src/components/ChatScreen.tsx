@@ -25,6 +25,7 @@ import {
 
 import {
   NO_PROFILE_GUIDANCE,
+  canSendChat,
   retryTargetIdForMessage,
   THINKING_LABELS,
   shortModelName,
@@ -162,13 +163,15 @@ export function ChatScreen(props: RouteSlotProps) {
   }
 
   const title = chat.activeSession?.title ?? '新对话';
-  const canSend =
-    !chat.permissionDenied &&
-    (chat.draftText.trim() !== '' || chat.draftAttachments.length > 0) &&
-    chat.selection.profileId !== '' &&
-    chat.selection.modelId !== '' &&
-    !chat.sending &&
-    !chat.pickProgress;
+  const canSend = canSendChat({
+    permissionDenied: chat.permissionDenied,
+    text: chat.draftText,
+    attachmentCount: chat.draftAttachments.length,
+    profileId: chat.selection.profileId,
+    modelId: chat.selection.modelId,
+    sending: chat.sending,
+    pickInProgress: chat.pickProgress !== null,
+  });
 
   const handleSend = (): void => {
     void chat.send(chat.draftText, chat.draftAttachments).then((started) => {

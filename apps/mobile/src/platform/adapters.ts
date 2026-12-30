@@ -66,13 +66,20 @@ class SqlAttachmentStore implements AttachmentStore {
   constructor(private readonly db: SqlDatabaseAdapter) {}
 
   private init(): Promise<void> {
-    this.initPromise ??= this.db.execAsync(
-      `CREATE TABLE IF NOT EXISTS attachments (
-         id TEXT PRIMARY KEY,
-         hash TEXT NOT NULL UNIQUE,
-         payload TEXT NOT NULL
-       );`,
-    );
+    // A failed init must not memoize the rejection forever: clear the
+    // cached promise so the next save/find retries table creation.
+    this.initPromise ??= this.db
+      .execAsync(
+        `CREATE TABLE IF NOT EXISTS attachments (
+           id TEXT PRIMARY KEY,
+           hash TEXT NOT NULL UNIQUE,
+           payload TEXT NOT NULL
+         );`,
+      )
+      .catch((error: unknown) => {
+        this.initPromise = null;
+        throw error;
+      });
     return this.initPromise;
   }
 
@@ -203,7 +210,19 @@ const reader: FileReaderAdapter = {
     // only ever serves files it copied into its private attachments/
     // tree (see `storer` below) — never picker cache files or paths a
     // plugin fabricated. Stored files always live under attachments/<kind>/.
-    if (!uri.includes('/attachments/') || uri.includes('..')) {
+    // Decode first so encoded traversals (`%2e%2e`, `%5c`) cannot slip
+    // past the literal checks; malformed escapes are refused outright.
+    let decoded: string;
+    try {
+      decoded = decodeURIComponent(uri);
+    } catch {
+      throw new Error(`Refusing to read outside private attachments: ${uri}`);
+    }
+    if (
+      !decoded.includes('/attachments/') ||
+      decoded.includes('..') ||
+      decoded.includes('\\')
+    ) {
       throw new Error(`Refusing to read outside private attachments: ${uri}`);
     }
     return new File(uri).base64();

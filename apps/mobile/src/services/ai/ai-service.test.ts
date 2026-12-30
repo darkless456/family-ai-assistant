@@ -531,6 +531,22 @@ describe('AIService.streamChat', () => {
     expect(done).toHaveBeenCalledWith(result);
   });
 
+  it('stops consuming at [DONE] on the text path (reader-path parity)', async () => {
+    const payload = [
+      'data: {"choices":[{"delta":{"content":"A"}}]}',
+      '',
+      'data: [DONE]',
+      '',
+      'data: {"choices":[{"delta":{"content":"B"}}]}',
+      '',
+      '',
+    ].join('\n');
+    const { service } = makeFullService(chatFetch(sseTextResponse(payload)));
+
+    const result = await service.streamChat(input);
+    expect(result.content).toBe('A');
+  });
+
   it('reads chunked streams split mid-line via the reader path', async () => {
     const encoder = new TextEncoder();
     const full =

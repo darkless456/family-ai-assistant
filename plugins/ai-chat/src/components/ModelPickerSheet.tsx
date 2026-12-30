@@ -29,6 +29,7 @@ import {
   NO_PROFILE_GUIDANCE,
   THINKING_LABELS,
   THINKING_TIPS,
+  filterModels,
   normalizeErrorMessage,
   normalizeSelectionForPicker,
   shortModelName,
@@ -164,13 +165,10 @@ export function ModelPickerSheet({
     };
   }, [visible, profileId, loadModels, refreshModels, reloadTick]);
 
-  const filteredModels = useMemo(() => {
-    const keyword = search.trim().toLowerCase();
-    if (!keyword) {
-      return models;
-    }
-    return models.filter((model) => model.id.toLowerCase().includes(keyword));
-  }, [models, search]);
+  const filteredModels = useMemo(
+    () => filterModels(models, search),
+    [models, search],
+  );
 
   const currentModelKnown = models.some((model) => model.id === draft.modelId);
   const showStaleModel = draft.modelId !== '' && !loading && !currentModelKnown;

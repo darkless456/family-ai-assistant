@@ -228,3 +228,72 @@ describe('FileService.prepareAttachment', () => {
     ).rejects.toThrow(/too large/);
   });
 });
+
+describe('FileService.readAsDataUrl', () => {
+  function makeReaderService(readerImpl?: (uri: string) => Promise<string>) {
+    const reader = {
+      readAsBase64: vi.fn(
+        readerImpl ?? (async () => 'AAA'),
+      ),
+    };
+    const { service } = makeService({ reader });
+    return { service, reader };
+  }
+
+  const attachment = {
+    id: 'att_1',
+    kind: 'image' as const,
+    mime: 'image/png',
+    size: 3,
+    localPath: '/private/image/a.png',
+    uri: 'stored://a.png',
+    hash: 'h1',
+    createdAt: 1,
+  };
+
+  it('prefers localPath and wraps the base64 as a data URL', async () => {
+    const { service, reader } = makeReaderService();
+    await expect(service.readAsDataUrl(attachment)).resolves.toBe(
+      'data:image/png;base64,AAA',
+    );
+    expect(reader.readAsBase64).toHaveBeenCalledWith('/private/image/a.png');
+  });
+
+  it('falls back to uri when localPath is undefined or empty', async () => {
+    const { service, reader } = makeReaderService();
+    await service.readAsDataUrl({ ...attachment, localPath: undefined as never });
+    expect(reader.readAsBase64).toHaveBeenLastCalledWith('stored://a.png');
+
+    await service.readAsDataUrl({ ...attachment, localPath: '' });
+    expect(reader.readAsBase64).toHaveBeenLastCalledWith('stored://a.png');
+  });
+
+  it('rejects when no reader is configured or no path is readable', async () => {
+    const { service } = makeService();
+    await expect(service.readAsDataUrl(attachment)).rejects.toThrow(
+      FileServiceError,
+    );
+    await expect(service.readAsDataUrl(attachment)).rejects.toThrow(/reader/);
+
+    const { service: withReader } = makeReaderService();
+    const pathless = {
+      ...attachment,
+      localPath: undefined,
+      uri: undefined,
+    } as never;
+    await expect(withReader.readAsDataUrl(pathless)).rejects.toThrow(
+      FileServiceError,
+    );
+    await expect(withReader.readAsDataUrl(pathless)).rejects.toThrow(
+      /no readable/,
+    );
+  });
+
+  it('propagates reader failures unwrapped', async () => {
+    const boom = new Error('io down');
+    const { service } = makeReaderService(async () => {
+      throw boom;
+    });
+    await expect(service.readAsDataUrl(attachment)).rejects.toBe(boom);
+  });
+});

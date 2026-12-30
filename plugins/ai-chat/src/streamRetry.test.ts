@@ -278,3 +278,86 @@ describe('abortableDelay', () => {
     ).resolves.toBeUndefined();
   });
 });
+
+describe('runStreamWithAutoRetry residual branches', () => {
+  it('non-empty result content overrides a diverged callback buffer', async () => {
+    const streamChat: StreamChatAttempt = vi.fn(async (callbacks) => {
+      callbacks.onContent('streamed');
+      callbacks.onReasoning('buffered-thinking');
+      return result({ content: 'authoritative', reasoning: 'final-thinking' });
+    });
+    const outcome = await runStreamWithAutoRetry({
+      streamChat,
+      signal: new AbortController().signal,
+    });
+    expect(outcome).toMatchObject({
+      status: 'done',
+      content: 'authoritative',
+      reasoning: 'final-thinking',
+    });
+  });
+
+  it('maxRetries 0 (and negative, clamped) means a single attempt', async () => {
+    for (const maxRetries of [0, -3]) {
+      const streamChat: StreamChatAttempt = vi.fn(async () => {
+        throw httpError(503);
+      });
+      const delays: number[] = [];
+      const outcome = await runStreamWithAutoRetry({
+        streamChat,
+        signal: new AbortController().signal,
+        wait: recordingWait(delays),
+        maxRetries,
+      });
+      expect(outcome.status).toBe('error');
+      expect(streamChat).toHaveBeenCalledTimes(1);
+      expect(delays).toEqual([]);
+    }
+  });
+
+  it('error outcome preserves the last attempt partial buffers', async () => {
+    let attempt = 0;
+    const streamChat: StreamChatAttempt = vi.fn(async (callbacks) => {
+      attempt += 1;
+      callbacks.onContent(`try${attempt}-partial`);
+      callbacks.onReasoning(`think${attempt}`);
+      throw httpError(503);
+    });
+    const outcome = await runStreamWithAutoRetry({
+      streamChat,
+      signal: new AbortController().signal,
+      wait: recordingWait([]),
+      maxRetries: 1,
+    });
+    expect(outcome).toMatchObject({
+      status: 'error',
+      content: 'try2-partial',
+      reasoning: 'think2',
+      retryCount: 1,
+    });
+  });
+
+  it('retry success passes through model and finishReason', async () => {
+    let attempt = 0;
+    const streamChat: StreamChatAttempt = vi.fn(async () => {
+      attempt += 1;
+      if (attempt === 1) {
+        throw httpError(429);
+      }
+      return result({ content: 'ok', model: 'm-2', finishReason: 'stop' });
+    });
+    const outcome = await runStreamWithAutoRetry({
+      streamChat,
+      signal: new AbortController().signal,
+      wait: recordingWait([]),
+    });
+    expect(outcome).toEqual({
+      status: 'done',
+      content: 'ok',
+      reasoning: '',
+      model: 'm-2',
+      finishReason: 'stop',
+      retryCount: 1,
+    });
+  });
+});

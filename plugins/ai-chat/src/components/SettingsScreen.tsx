@@ -26,6 +26,7 @@ import {
   NO_PROFILE_GUIDANCE,
   THINKING_LABELS,
   THINKING_TIPS,
+  filterModels,
   normalizeErrorMessage,
   resolveSelectionFallback,
   shortModelName,
@@ -134,13 +135,10 @@ export function SettingsBody({ chat }: { chat: UseAiChatResult }) {
     };
   }, [profileId, chat.profilesLoaded, loadModels, refreshModels]);
 
-  const filteredModels = useMemo(() => {
-    const keyword = search.trim().toLowerCase();
-    if (!keyword) {
-      return models;
-    }
-    return models.filter((model) => model.id.toLowerCase().includes(keyword));
-  }, [models, search]);
+  const filteredModels = useMemo(
+    () => filterModels(models, search),
+    [models, search],
+  );
 
   const handleManualRefresh = (): void => {
     if (!profileId || refreshing) {

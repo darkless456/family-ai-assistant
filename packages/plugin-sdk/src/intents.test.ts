@@ -84,6 +84,114 @@ describe('intent catalog', () => {
     expect(error.message).toBe('Unknown intent: foo.bar');
   });
 
+  it('catalog has exactly the three known intents, returned by identity', () => {
+    expect(Object.keys(INTENT_DEFINITIONS).sort()).toEqual([
+      'ai.ask',
+      'reminder.create',
+      'shopping.addItems',
+    ]);
+    for (const name of Object.keys(INTENT_DEFINITIONS)) {
+      expect(getIntentDefinition(name)).toBe(
+        INTENT_DEFINITIONS[name as keyof typeof INTENT_DEFINITIONS],
+      );
+    }
+  });
+
+  it('prototype-chain names are not known intents', () => {
+    // Regression: `name in INTENT_DEFINITIONS` used to accept inherited
+    // Object.prototype members and leak them as definitions.
+    for (const name of [
+      'toString',
+      'constructor',
+      '__proto__',
+      'hasOwnProperty',
+      'valueOf',
+      '',
+      'AI.ASK',
+      'reminder.create ',
+      ' Reminder.Create',
+    ]) {
+      expect(isKnownIntent(name), name).toBe(false);
+      expect(getIntentDefinition(name), name).toBeUndefined();
+    }
+  });
+
+  it('every validator rejects non-object payloads uniformly', () => {
+    for (const definition of Object.values(INTENT_DEFINITIONS)) {
+      for (const payload of [undefined, null, 42, 'x', [], () => undefined]) {
+        expect(definition.validate(payload)).toEqual([
+          'payload must be an object',
+        ]);
+      }
+    }
+  });
+
+  it('reminder.create pinpoints missing/invalid optional fields, ignores extras', () => {
+    const validate = INTENT_DEFINITIONS['reminder.create'].validate;
+    expect(validate({})).toEqual(['title must be a non-empty string']);
+    expect(validate({ title: 123 })).toEqual([
+      'title must be a non-empty string',
+    ]);
+    expect(validate({ title: 'x', at: null })).toEqual([
+      'at must be an ISO string when provided',
+    ]);
+    expect(validate({ title: 'x', note: '备注' })).toEqual([]);
+    expect(validate({ title: 'x', unknownExtra: 1 })).toEqual([]);
+  });
+
+  it('shopping.addItems accumulates per-item errors in order', () => {
+    const validate = INTENT_DEFINITIONS['shopping.addItems'].validate;
+    expect(validate({})).toEqual(['items must be a non-empty array']);
+    expect(validate({ items: null })).toEqual([
+      'items must be a non-empty array',
+    ]);
+    expect(
+      validate({
+        items: [{ name: '  ' }, { name: 'x', quantity: 0 }, 42],
+      }),
+    ).toEqual([
+      'name must be a non-empty string',
+      'items[1].quantity must be a positive number',
+      'items[2] must be an object',
+    ]);
+    expect(validate({ items: [[1]] })).toEqual(['items[0] must be an object']);
+    expect(validate({ items: [{ name: 'x', quantity: null }] })).toEqual([
+      'items[0].quantity must be a positive number',
+    ]);
+    expect(validate({ items: [{ name: 'x', quantity: 0.5 }] })).toEqual([]);
+  });
+
+  it('shopping.addItems rejects non-finite quantities', () => {
+    const validate = INTENT_DEFINITIONS['shopping.addItems'].validate;
+    for (const quantity of [Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(validate({ items: [{ name: 'x', quantity }] })).toEqual([
+        'items[0].quantity must be a positive number',
+      ]);
+    }
+  });
+
+  it('ai.ask pinpoints non-string prompt and sessionId', () => {
+    const validate = INTENT_DEFINITIONS['ai.ask'].validate;
+    expect(validate({ prompt: 42 })).toEqual([
+      'prompt must be a non-empty string',
+    ]);
+    expect(validate({ prompt: 'hi', sessionId: null })).toEqual([
+      'sessionId must be a string when provided',
+    ]);
+  });
+
+  it('error classes carry name, intent and joined multi-error messages', () => {
+    const validation = new IntentValidationError('ai.ask', ['a', 'b']);
+    expect(validation).toBeInstanceOf(Error);
+    expect(validation.name).toBe('IntentValidationError');
+    expect(validation.errors).toEqual(['a', 'b']);
+    expect(validation.message).toBe('Invalid intent "ai.ask": a; b');
+
+    const unknown = new UnknownIntentError('foo.bar');
+    expect(unknown).toBeInstanceOf(Error);
+    expect(unknown.name).toBe('UnknownIntentError');
+  });
+
   it('every catalog intent has a permission and a validator', () => {
     for (const [name, definition] of Object.entries(INTENT_DEFINITIONS)) {
       expect(definition.requiredPermission, name).not.toBe('');

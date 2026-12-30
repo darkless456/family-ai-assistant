@@ -97,7 +97,12 @@ export class AiChatStorage {
     if (!Array.isArray(raw)) {
       return [];
     }
-    return [...raw].sort(
+    // Malformed (non-object) entries are dropped so the recency sort
+    // below cannot crash on corrupt-but-parseable payloads.
+    const entries = raw.filter(
+      (entry) => entry !== null && typeof entry === 'object',
+    );
+    return [...entries].sort(
       (a, b) => b.updatedAt - a.updatedAt || b.createdAt - a.createdAt,
     );
   }
@@ -116,7 +121,14 @@ export class AiChatStorage {
     const raw = await this.safeGet<ChatStoredMessage[]>(
       messagesKey(sessionId),
     );
-    return Array.isArray(raw) ? raw : [];
+    if (!Array.isArray(raw)) {
+      return [];
+    }
+    // Drop non-object entries: downstream recovery/rendering reads
+    // fields off every message and would crash on null/junk shapes.
+    return raw.filter(
+      (entry) => entry !== null && typeof entry === 'object',
+    );
   }
 
   async saveMessages(

@@ -111,6 +111,11 @@ export async function createHostCore(
     },
     async enablePlugin(pluginId: string): Promise<void> {
       const plugin = registry.getPlugin(pluginId);
+      // Already enabled: a true no-op. The registry guards double-init,
+      // but job registration below must not run again (duplicate job id).
+      if (registry.isEnabled(pluginId)) {
+        return;
+      }
       gateway.assertManifestAuthorized(plugin.manifest);
       const ctx = createContext(plugin.manifest);
       try {
@@ -122,23 +127,50 @@ export async function createHostCore(
       const job = plugin.manifest.slots.backgroundJob;
       if (job?.handler) {
         const handler = job.handler;
-        services.scheduler.register(
-          {
-            id: `${pluginId}:${job.id}`,
-            pluginId,
-            intervalMs: job.intervalMs,
-          },
-          () => handler(ctx),
-        );
+        try {
+          services.scheduler.register(
+            {
+              id: `${pluginId}:${job.id}`,
+              pluginId,
+              intervalMs: job.intervalMs,
+            },
+            () => handler(ctx),
+          );
+        } catch (error) {
+          // Roll back the half-enabled plugin so registry, gateway and
+          // scheduler never disagree about its state.
+          await registry.disable(pluginId).catch(() => undefined);
+          throw error;
+        }
       }
       gateway.setEnabled(pluginId, true);
       await gateway.flush();
     },
     async disablePlugin(pluginId: string): Promise<void> {
       services.scheduler.unregisterByPlugin(pluginId);
-      await registry.disable(pluginId);
+      let failure: unknown;
+      let hasFailure = false;
+      try {
+        await registry.disable(pluginId);
+      } catch (error) {
+        failure = error;
+        hasFailure = true;
+      }
+      // The gateway flag must clear even when dispose throws (the
+      // registry already cleaned up in its finally), otherwise it
+      // keeps reporting the plugin enabled after a failed disable.
       gateway.setEnabled(pluginId, false);
-      await gateway.flush();
+      try {
+        await gateway.flush();
+      } catch (error) {
+        if (!hasFailure) {
+          failure = error;
+          hasFailure = true;
+        }
+      }
+      if (hasFailure) {
+        throw failure;
+      }
     },
     createContext,
   };

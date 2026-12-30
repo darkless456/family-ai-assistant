@@ -456,8 +456,12 @@ export class AIService implements AIServiceContract {
       }
     } else {
       const text = await response.text();
+      // Mirror the reader path: stop consuming at [DONE] instead of
+      // appending whatever trails it in the same payload.
       for (const payload of [...parser.push(text), ...parser.flush()]) {
-        consumePayload(payload);
+        if (consumePayload(payload)) {
+          break;
+        }
       }
     }
 

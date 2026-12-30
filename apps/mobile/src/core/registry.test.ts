@@ -51,6 +51,25 @@ describe('satisfiesSdkRange', () => {
     expect(satisfiesSdkRange('not-a-version', '*')).toBe(false);
   });
 
+  it('enforces the ^ lower bound', () => {
+    expect(satisfiesSdkRange('1.0.0', '^1.2.0')).toBe(false);
+    expect(satisfiesSdkRange('1.1.9', '^1.2.0')).toBe(false);
+    expect(satisfiesSdkRange('1.2.0', '^1.2.0')).toBe(true);
+    expect(satisfiesSdkRange('0.0.9', '^0.1.0')).toBe(false);
+  });
+
+  it('empty || alternatives never match vacuously', () => {
+    expect(satisfiesSdkRange('0.1.0', '>=9.9.9 ||')).toBe(false);
+    expect(satisfiesSdkRange('0.1.0', '|| >=9.9.9')).toBe(false);
+    expect(satisfiesSdkRange('0.1.0', '>=9.9.9 || =0.1.0 ||')).toBe(true);
+  });
+
+  it('tolerates whitespace between operator and version', () => {
+    expect(satisfiesSdkRange('0.1.0', '>= 0.1.0')).toBe(true);
+    expect(satisfiesSdkRange('0.1.0', '>= 0.2.0 < 1.0.0')).toBe(false);
+    expect(satisfiesSdkRange('1.5.0', '^ 1.2.0')).toBe(true);
+  });
+
   it('handles ^0.0.x, empty ranges and tilde lower bounds', () => {
     expect(satisfiesSdkRange('0.0.3', '^0.0.3')).toBe(true);
     expect(satisfiesSdkRange('0.0.4', '^0.0.3')).toBe(false);

@@ -106,13 +106,21 @@ export function satisfiesSdkRange(version: string, range: string): boolean {
   if (trimmed === '' || trimmed === '*') {
     return true;
   }
-  return trimmed.split('||').some((alternative) =>
-    alternative
+  return trimmed.split('||').some((alternative) => {
+    // Glue operators separated from their version by whitespace
+    // (`>= 0.1.0`) so tokenization cannot orphan them.
+    const tokens = alternative
+      .replace(/([<>=~^])\s+/g, '$1')
       .trim()
       .split(/\s+/)
-      .filter(Boolean)
-      .every((token) => satisfiesTokenInner(parsed, token)),
-  );
+      .filter(Boolean);
+    // An empty alternative (leading/trailing `||`) never matches;
+    // `[].every(...)` would otherwise make it vacuously true.
+    return (
+      tokens.length > 0 &&
+      tokens.every((token) => satisfiesTokenInner(parsed, token))
+    );
+  });
 }
 
 const PLUGIN_ID_PATTERN = /^[a-z][a-z0-9-]*$/;

@@ -2,6 +2,7 @@ import type {
   ChatMessageInput,
   ContentPart,
   GatewayProfile,
+  ModelInfo,
   StoredAttachment,
   ThinkingLevel,
 } from '@family-ai/plugin-sdk';
@@ -10,6 +11,7 @@ import type {
   AiChatSettings,
   ChatSession,
   ChatStoredMessage,
+  ImageSendProgress,
   SelectionState,
 } from './types';
 
@@ -72,6 +74,39 @@ export function messageImages(
   return (message.attachments ?? [])
     .filter((attachment) => attachment.kind === 'image')
     .slice(0, MAX_ATTACHMENTS_PER_MESSAGE);
+}
+
+/**
+ * Images of an attachment list that may actually be sent: image kind
+ * only, capped per message. Shared by send/retry so their progress
+ * totals always agree with `buildHistoryWithAttachments`.
+ */
+export function sendableImages(
+  attachments: readonly StoredAttachment[],
+): StoredAttachment[] {
+  return attachments
+    .filter((attachment) => attachment.kind === 'image')
+    .slice(0, MAX_ATTACHMENTS_PER_MESSAGE);
+}
+
+/**
+ * Append one prepared image to the composer draft: deduped by id and
+ * capped, reporting whether the cap dropped anything (`exceeded`
+ * drives the "at most N images" notice). Pure step of the incremental
+ * pick loop in `useAiChat.pickImages`.
+ */
+export function appendDraftAttachment(
+  existing: readonly StoredAttachment[],
+  attachment: StoredAttachment,
+): { attachments: StoredAttachment[]; exceeded: boolean } {
+  if (existing.some((entry) => entry.id === attachment.id)) {
+    return { attachments: [...existing], exceeded: false };
+  }
+  const merged = [...existing, attachment];
+  return {
+    attachments: merged.slice(0, MAX_ATTACHMENTS_PER_MESSAGE),
+    exceeded: merged.length > MAX_ATTACHMENTS_PER_MESSAGE,
+  };
 }
 
 /** `[图片]` / `[图片 ×3]` placeholder used when bytes are not sent. */
@@ -260,6 +295,79 @@ export function retryTargetIdForMessage(
     (reply.status === 'error' || reply.status === 'aborted')
     ? reply.id
     : undefined;
+}
+
+/**
+ * Index of the user message a manual retry resends: the last user
+ * message before `targetIndex` (the failed assistant reply), or -1
+ * when there is none.
+ */
+export function findPrecedingUserIndex(
+  messages: readonly ChatStoredMessage[],
+  targetIndex: number,
+): number {
+  for (let index = targetIndex - 1; index >= 0; index -= 1) {
+    if (messages[index]?.role === 'user') {
+      return index;
+    }
+  }
+  return -1;
+}
+
+/**
+ * Label of the streaming row under an assistant bubble. In-flight
+ * image-send phases win until the first delta clears the progress;
+ * then auto-retry beats the thinking/generating defaults.
+ */
+export function streamingLabelFor(
+  message: Pick<ChatStoredMessage, 'text' | 'reasoning' | 'retryCount'>,
+  sendProgress: ImageSendProgress | null | undefined,
+): string {
+  if (sendProgress) {
+    return sendProgress.phase === 'preparing'
+      ? `正在准备图片 ${sendProgress.done}/${sendProgress.total}…`
+      : '正在上传图片…';
+  }
+  if (message.retryCount && message.retryCount > 0) {
+    return `网络不稳定，正在重试（第 ${message.retryCount} 次）…`;
+  }
+  return message.reasoning && !message.text ? '思考中…' : '生成中…';
+}
+
+/**
+ * Model-picker search filter (shared by the picker sheet and the
+ * settings screen): case-insensitive substring on the model id only.
+ * A blank keyword returns the input array unchanged (same reference).
+ */
+export function filterModels(
+  models: readonly ModelInfo[],
+  search: string,
+): ModelInfo[] {
+  const keyword = search.trim().toLowerCase();
+  if (!keyword) {
+    return models as ModelInfo[];
+  }
+  return models.filter((model) => model.id.toLowerCase().includes(keyword));
+}
+
+/** Whether the composer send action is enabled (ChatScreen gate). */
+export function canSendChat(input: {
+  permissionDenied: boolean;
+  text: string;
+  attachmentCount: number;
+  profileId: string;
+  modelId: string;
+  sending: boolean;
+  pickInProgress: boolean;
+}): boolean {
+  return (
+    !input.permissionDenied &&
+    (input.text.trim() !== '' || input.attachmentCount > 0) &&
+    input.profileId !== '' &&
+    input.modelId !== '' &&
+    !input.sending &&
+    !input.pickInProgress
+  );
 }
 
 /** Fresh streaming slate for a manual retry: clears content and the auto-retry budget. */

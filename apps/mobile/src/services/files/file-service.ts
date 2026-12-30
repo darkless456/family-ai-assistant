@@ -125,7 +125,7 @@ export class FileService implements FileServiceContract {
     if (!reader) {
       throw new FileServiceError('File reader adapter is not configured');
     }
-    const uri = attachment.localPath ?? attachment.uri;
+    const uri = attachment.localPath || attachment.uri;
     if (!uri) {
       throw new FileServiceError('Attachment has no readable file');
     }

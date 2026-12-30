@@ -289,7 +289,13 @@ function shadow(height: number, radiusValue: number, lightOpacity: number, darkO
 export function createTheme(options: ThemeOptions = {}): ThemeTokens {
   const dark = options.scheme === 'dark';
   const scheme: ColorScheme = dark ? 'dark' : 'light';
-  const tint: AccentTintId = options.tint && options.tint in accentTints ? options.tint : 'nova';
+  // Own-property check: `in` would accept inherited names ('toString', …)
+  // and crash on the missing tint entry below.
+  const tint: AccentTintId =
+    options.tint &&
+    Object.prototype.hasOwnProperty.call(accentTints, options.tint)
+      ? options.tint
+      : 'nova';
   const c = primitive.color;
   const pick = (light: string, darkValue: string) => (dark ? darkValue : light);
   const page = pick(c.page, c.pageDark);

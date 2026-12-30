@@ -1,33 +1,47 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+
+import type { StoredAttachment } from '@family-ai/plugin-sdk';
 
 import {
   AUTO_RETRY_BASE_DELAY_MS,
   AUTO_RETRY_MAX_DELAY_MS,
+  MAX_ATTACHMENTS_PER_MESSAGE,
   MAX_AUTO_RETRIES,
   MESSAGE_STATUS_LABELS,
   THINKING_LABELS,
   THINKING_LEVELS,
   THINKING_TIPS,
+  appendDraftAttachment,
   buildHistory,
+  buildHistoryWithAttachments,
+  attachmentUri,
   buildMessageMeta,
+  canSendChat,
   cleanGeneratedTitle,
   createId,
+  filterModels,
+  findPrecedingUserIndex,
   firstProfileId,
   formatSessionListTime,
   getAutoRetryDelayMs,
   isProfileAvailable,
   isRetryableError,
+  imagePlaceholder,
+  insertAtSelection,
   isThinkingLevel,
   makeTitle,
+  messageImages,
   mergeSettings,
   normalizeErrorMessage,
   normalizeSelectionForPicker,
   resetMessageForRetry,
   resolveSelectionFallback,
   retryTargetIdForMessage,
+  sendableImages,
   shortModelName,
   shouldRenderMessageBubble,
   shouldShowRetryButton,
+  streamingLabelFor,
   upsertSession,
 } from './domain';
 import type { ChatStoredMessage, SelectionState } from './types';
@@ -47,6 +61,94 @@ function msg(
     ...partial,
   };
 }
+
+let attSeq = 0;
+function att(partial?: Partial<StoredAttachment>): StoredAttachment {
+  attSeq += 1;
+  return {
+    id: `att-${attSeq}`,
+    kind: 'image',
+    mime: 'image/jpeg',
+    size: 100,
+    localPath: `/attachments/image/${attSeq}.jpg`,
+    hash: `hash-${attSeq}`,
+    createdAt: seq,
+    ...partial,
+  };
+}
+
+describe('attachmentUri / messageImages / imagePlaceholder', () => {
+  it('prefers thumbUri, then uri, then localPath', () => {
+    expect(
+      attachmentUri(att({ thumbUri: 'file:///t.jpg', uri: 'file:///f.jpg' })),
+    ).toBe('file:///t.jpg');
+    expect(attachmentUri(att({ uri: 'file:///f.jpg' }))).toBe('file:///f.jpg');
+    expect(attachmentUri(att({ localPath: 'file:///only-path.jpg' }))).toBe(
+      'file:///only-path.jpg',
+    );
+  });
+
+  it('messageImages keeps only images, capped at the per-message limit', () => {
+    const images = Array.from(
+      { length: MAX_ATTACHMENTS_PER_MESSAGE + 2 },
+      () => att(),
+    );
+    const mixed = msg({
+      attachments: [
+        att({ kind: 'file' }),
+        ...images,
+        att({ kind: 'video' }),
+      ],
+    });
+    const result = messageImages(mixed);
+    expect(result).toHaveLength(MAX_ATTACHMENTS_PER_MESSAGE);
+    expect(result.every((a) => a.kind === 'image')).toBe(true);
+    expect(messageImages(msg({}))).toEqual([]);
+    expect(messageImages(msg({ attachments: [] }))).toEqual([]);
+  });
+
+  it('placeholder text counts a single image vs many', () => {
+    expect(imagePlaceholder(1)).toBe('[图片]');
+    expect(imagePlaceholder(3)).toBe('[图片 ×3]');
+  });
+});
+
+describe('insertAtSelection', () => {
+  it('inserts at the cursor and returns the new cursor', () => {
+    // 😀 is a surrogate pair (length 2 in UTF-16 selection units).
+    expect(insertAtSelection('你好', '😀', 1, 1)).toEqual({
+      text: '你😀好',
+      cursor: 3,
+    });
+    expect(insertAtSelection('ab', 'X', 2, 2)).toEqual({
+      text: 'abX',
+      cursor: 3,
+    });
+  });
+
+  it('replaces a selected range', () => {
+    expect(insertAtSelection('hello world', '你好', 6, 11)).toEqual({
+      text: 'hello 你好',
+      cursor: 8,
+    });
+  });
+
+  it('clamps out-of-range selections to the text bounds', () => {
+    expect(insertAtSelection('ab', 'X', -5, 99)).toEqual({
+      text: 'X',
+      cursor: 1,
+    });
+    expect(insertAtSelection('ab', 'X', 99, 99)).toEqual({
+      text: 'abX',
+      cursor: 3,
+    });
+    // Fractional indices floor (selection events can report floats).
+    expect(insertAtSelection('abcd', 'X', 1.9, 2.9)).toEqual({
+      text: 'aXcd',
+      cursor: 2,
+    });
+  });
+});
 
 describe('makeTitle', () => {
   it('takes the first non-empty line, trimmed to 24 chars', () => {
@@ -163,6 +265,358 @@ describe('buildHistory', () => {
       msg({ text: big }),
     ]);
     expect(history).toEqual([{ role: 'user', content: big }]);
+  });
+});
+
+describe('buildHistoryWithAttachments', () => {
+  const dataUrlFor = (attachment: StoredAttachment) =>
+    `data:${attachment.mime};base64,${attachment.id}`;
+
+  it('sends only the most recent image turn as image_url parts', async () => {
+    const resolveDataUrl = vi.fn(async (attachment: StoredAttachment) =>
+      dataUrlFor(attachment),
+    );
+    const oldImage = att();
+    const newImages = [att(), att()];
+    const history = await buildHistoryWithAttachments(
+      [
+        msg({ role: 'user', text: 'old', attachments: [oldImage] }),
+        msg({ role: 'assistant', text: 'reply1', status: 'done' }),
+        msg({ role: 'user', text: 'look', attachments: newImages }),
+      ],
+      '',
+      resolveDataUrl,
+    );
+    expect(history).toEqual([
+      { role: 'user', content: 'old\n[图片]' },
+      { role: 'assistant', content: 'reply1' },
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: 'look' },
+          {
+            type: 'image_url',
+            image_url: { url: dataUrlFor(newImages[0]) },
+          },
+          {
+            type: 'image_url',
+            image_url: { url: dataUrlFor(newImages[1]) },
+          },
+        ],
+      },
+    ]);
+    // Older image turns degrade to placeholders without touching storage.
+    expect(resolveDataUrl).toHaveBeenCalledTimes(2);
+    expect(resolveDataUrl).not.toHaveBeenCalledWith(oldImage);
+  });
+
+  it('reports per-image preparation progress in order', async () => {
+    const onImageProgress = vi.fn();
+    await buildHistoryWithAttachments(
+      [msg({ text: '', attachments: [att(), att(), att()] })],
+      '',
+      async (attachment) => dataUrlFor(attachment),
+      onImageProgress,
+    );
+    expect(onImageProgress.mock.calls).toEqual([
+      [1, 3],
+      [2, 3],
+      [3, 3],
+    ]);
+  });
+
+  it('image-only last turn sends parts without a text part', async () => {
+    const image = att();
+    const history = await buildHistoryWithAttachments(
+      [msg({ text: '', attachments: [image] })],
+      '',
+      async () => dataUrlFor(image),
+    );
+    expect(history).toEqual([
+      {
+        role: 'user',
+        content: [{ type: 'image_url', image_url: { url: dataUrlFor(image) } }],
+      },
+    ]);
+  });
+
+  it('a failed image read degrades only that image and still advances progress', async () => {
+    const images = [att(), att(), att()];
+    const onImageProgress = vi.fn();
+    const history = await buildHistoryWithAttachments(
+      [msg({ text: 'q', attachments: images })],
+      '',
+      async (attachment) => {
+        if (attachment.id === images[1].id) {
+          throw new Error('gone');
+        }
+        return dataUrlFor(attachment);
+      },
+      onImageProgress,
+    );
+    expect(history).toEqual([
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: 'q' },
+          {
+            type: 'image_url',
+            image_url: { url: dataUrlFor(images[0]) },
+          },
+          {
+            type: 'image_url',
+            image_url: { url: dataUrlFor(images[2]) },
+          },
+        ],
+      },
+    ]);
+    expect(onImageProgress.mock.calls).toEqual([
+      [1, 3],
+      [2, 3],
+      [3, 3],
+    ]);
+  });
+
+  it('all reads failing falls back to the placeholder text', async () => {
+    const history = await buildHistoryWithAttachments(
+      [msg({ text: '', attachments: [att(), att()] })],
+      '',
+      async () => {
+        throw new Error('gone');
+      },
+    );
+    expect(history).toEqual([{ role: 'user', content: '[图片 ×2]' }]);
+  });
+
+  it('without a resolver every image turn stays a placeholder', async () => {
+    const history = await buildHistoryWithAttachments(
+      [msg({ text: 'look', attachments: [att(), att()] })],
+      '系统提示',
+    );
+    expect(history).toEqual([
+      { role: 'system', content: '系统提示' },
+      { role: 'user', content: 'look\n[图片 ×2]' },
+    ]);
+  });
+
+  it('non-image attachments never reach the resolver', async () => {
+    const resolveDataUrl = vi.fn(async (attachment: StoredAttachment) =>
+      dataUrlFor(attachment),
+    );
+    const history = await buildHistoryWithAttachments(
+      [
+        msg({
+          text: 'doc',
+          attachments: [att({ kind: 'file', mime: 'application/pdf' })],
+        }),
+      ],
+      '',
+      resolveDataUrl,
+    );
+    expect(history).toEqual([{ role: 'user', content: 'doc' }]);
+    expect(resolveDataUrl).not.toHaveBeenCalled();
+  });
+
+  it('send() flow: trailing streaming assistant does not steal the image turn', async () => {
+    const image = att();
+    const history = await buildHistoryWithAttachments(
+      [
+        msg({ text: '看图', attachments: [image] }),
+        msg({ role: 'assistant', text: '', status: 'streaming' }),
+      ],
+      '',
+      async () => dataUrlFor(image),
+    );
+    expect(history).toEqual([
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: '看图' },
+          { type: 'image_url', image_url: { url: dataUrlFor(image) } },
+        ],
+      },
+    ]);
+  });
+
+  it('image turn stays real when a later text-only turn follows', async () => {
+    const image = att();
+    const history = await buildHistoryWithAttachments(
+      [
+        msg({ text: '看图', attachments: [image] }),
+        msg({ role: 'assistant', text: '好的', status: 'done' }),
+        msg({ text: '谢谢' }),
+      ],
+      '',
+      async () => dataUrlFor(image),
+    );
+    expect(history[0]).toEqual({
+      role: 'user',
+      content: [
+        { type: 'text', text: '看图' },
+        { type: 'image_url', image_url: { url: dataUrlFor(image) } },
+      ],
+    });
+    expect(history[2]).toEqual({ role: 'user', content: '谢谢' });
+  });
+
+  it('retry composition: sliced history makes the retried turn the last image turn', async () => {
+    // useAiChat.retry slices to userIndex+1 before building history, so a
+    // later image turn must not steal `lastImageIndex` from the retried one.
+    const retriedImage = att();
+    const laterImage = att();
+    const sliced = [
+      msg({ text: '旧图', attachments: [retriedImage] }),
+    ];
+    const history = await buildHistoryWithAttachments(
+      sliced,
+      '',
+      async (attachment) => dataUrlFor(attachment),
+    );
+    expect(history).toEqual([
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: '旧图' },
+          {
+            type: 'image_url',
+            image_url: { url: dataUrlFor(retriedImage) },
+          },
+        ],
+      },
+    ]);
+    expect(laterImage).toBeDefined();
+  });
+
+  it('keeps the system prompt alongside real image parts', async () => {
+    const image = att();
+    const history = await buildHistoryWithAttachments(
+      [msg({ text: 'q', attachments: [image] })],
+      '系统提示',
+      async () => dataUrlFor(image),
+    );
+    expect(history[0]).toEqual({ role: 'system', content: '系统提示' });
+    expect(Array.isArray(history[1]?.content)).toBe(true);
+    expect((history[1]?.content as unknown[])[0]).toEqual({
+      type: 'text',
+      text: 'q',
+    });
+  });
+
+  it('all reads failing with text falls back to "text + placeholder" and counts progress', async () => {
+    const onImageProgress = vi.fn();
+    const history = await buildHistoryWithAttachments(
+      [msg({ text: 'q', attachments: [att(), att()] })],
+      '',
+      async () => {
+        throw 'gone';
+      },
+      onImageProgress,
+    );
+    expect(history).toEqual([{ role: 'user', content: 'q\n[图片 ×2]' }]);
+    expect(onImageProgress.mock.calls).toEqual([
+      [1, 2],
+      [2, 2],
+    ]);
+  });
+
+  it('progress fires only for the real-parts turn, never for placeholders', async () => {
+    const onImageProgress = vi.fn();
+    await buildHistoryWithAttachments(
+      [
+        msg({ text: 'old', attachments: [att()] }),
+        msg({ text: 'new', attachments: [att(), att()] }),
+      ],
+      '',
+      async (attachment) => dataUrlFor(attachment),
+      onImageProgress,
+    );
+    expect(onImageProgress.mock.calls).toEqual([
+      [1, 2],
+      [2, 2],
+    ]);
+
+    const silent = vi.fn();
+    await buildHistoryWithAttachments(
+      [msg({ text: 'q', attachments: [att()] })],
+      '',
+      undefined,
+      silent,
+    );
+    expect(silent).not.toHaveBeenCalled();
+  });
+
+  it('caps the real-parts turn at the per-message image limit', async () => {
+    const images = Array.from({ length: 6 }, () => att());
+    const onImageProgress = vi.fn();
+    await buildHistoryWithAttachments(
+      [msg({ text: 'q', attachments: images })],
+      '',
+      async (attachment) => dataUrlFor(attachment),
+      onImageProgress,
+    );
+    expect(onImageProgress.mock.calls).toEqual([
+      [1, MAX_ATTACHMENTS_PER_MESSAGE],
+      [2, MAX_ATTACHMENTS_PER_MESSAGE],
+      [3, MAX_ATTACHMENTS_PER_MESSAGE],
+      [4, MAX_ATTACHMENTS_PER_MESSAGE],
+    ]);
+    const failing = await buildHistoryWithAttachments(
+      [msg({ text: 'q', attachments: images })],
+      '',
+      async () => {
+        throw new Error('gone');
+      },
+    );
+    expect(failing).toEqual([
+      { role: 'user', content: `q\n[图片 ×${MAX_ATTACHMENTS_PER_MESSAGE}]` },
+    ]);
+  });
+
+  it('mixed kinds in the last turn: only images resolve/count, order preserved', async () => {
+    const first = att();
+    const second = att();
+    const onImageProgress = vi.fn();
+    const history = await buildHistoryWithAttachments(
+      [
+        msg({
+          text: 'q',
+          attachments: [
+            first,
+            att({ kind: 'file', mime: 'application/pdf' }),
+            second,
+          ],
+        }),
+      ],
+      '',
+      async (attachment) => dataUrlFor(attachment),
+      onImageProgress,
+    );
+    expect(history).toEqual([
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: 'q' },
+          { type: 'image_url', image_url: { url: dataUrlFor(first) } },
+          { type: 'image_url', image_url: { url: dataUrlFor(second) } },
+        ],
+      },
+    ]);
+    expect(onImageProgress.mock.calls).toEqual([
+      [1, 2],
+      [2, 2],
+    ]);
+  });
+
+  it('system-only input returns just the system entry', async () => {
+    const onImageProgress = vi.fn();
+    const history = await buildHistoryWithAttachments(
+      [],
+      '系统提示',
+      async (attachment) => dataUrlFor(attachment),
+      onImageProgress,
+    );
+    expect(history).toEqual([{ role: 'system', content: '系统提示' }]);
+    expect(onImageProgress).not.toHaveBeenCalled();
   });
 });
 
@@ -550,5 +1004,237 @@ describe('resetMessageForRetry', () => {
     expect(reset.id).toBe(failed.id);
     expect(reset.sessionId).toBe(failed.sessionId);
     expect(reset.createdAt).toBe(failed.createdAt);
+  });
+});
+
+describe('sendableImages / appendDraftAttachment', () => {
+  it('sendableImages filters non-images and caps at the limit', () => {
+    const images = Array.from({ length: 6 }, () => att());
+    const result = sendableImages([
+      att({ kind: 'file' }),
+      ...images,
+      att({ kind: 'video' }),
+    ]);
+    expect(result.map((a) => a.id)).toEqual(
+      images.slice(0, MAX_ATTACHMENTS_PER_MESSAGE).map((a) => a.id),
+    );
+    expect(sendableImages([])).toEqual([]);
+  });
+
+  it('appendDraftAttachment appends, dedupes by id and caps with exceeded', () => {
+    const [a, b, c, d, e] = [att(), att(), att(), att(), att()];
+    let draft: StoredAttachment[] = [];
+    for (const next of [a, b, c, d]) {
+      const step = appendDraftAttachment(draft, next);
+      draft = step.attachments;
+      expect(step.exceeded).toBe(false);
+    }
+    expect(draft.map((x) => x.id)).toEqual([a.id, b.id, c.id, d.id]);
+
+    // Duplicate id: unchanged content, no exceeded even at the cap.
+    const dup = appendDraftAttachment(draft, a);
+    expect(dup.exceeded).toBe(false);
+    expect(dup.attachments.map((x) => x.id)).toEqual(draft.map((x) => x.id));
+
+    // Fifth unique image: capped back to 4 and flagged.
+    const over = appendDraftAttachment(draft, e);
+    expect(over.exceeded).toBe(true);
+    expect(over.attachments.map((x) => x.id)).toEqual(draft.map((x) => x.id));
+  });
+});
+
+describe('streamingLabelFor', () => {
+  const base = { text: '', reasoning: undefined, retryCount: undefined };
+
+  it('image phases win over retry and thinking labels', () => {
+    expect(
+      streamingLabelFor(
+        { ...base, retryCount: 2, reasoning: '想' },
+        { phase: 'preparing', done: 1, total: 3 },
+      ),
+    ).toBe('正在准备图片 1/3…');
+    expect(
+      streamingLabelFor(
+        { ...base, retryCount: 2 },
+        { phase: 'uploading', done: 3, total: 3 },
+      ),
+    ).toBe('正在上传图片…');
+  });
+
+  it('retry label beats thinking, zero/undefined falls through', () => {
+    expect(
+      streamingLabelFor({ ...base, retryCount: 1, reasoning: '想' }, null),
+    ).toBe('网络不稳定，正在重试（第 1 次）…');
+    expect(streamingLabelFor({ ...base, retryCount: 0 }, null)).toBe('生成中…');
+    expect(streamingLabelFor(base, undefined)).toBe('生成中…');
+  });
+
+  it('thinking only while reasoning exists without text', () => {
+    expect(streamingLabelFor({ ...base, reasoning: '想' }, null)).toBe('思考中…');
+    expect(
+      streamingLabelFor({ ...base, reasoning: '想', text: '答' }, null),
+    ).toBe('生成中…');
+  });
+});
+
+describe('filterModels', () => {
+  const models = [
+    { id: 'vendor/GPT-4o', ownedBy: 'openai' },
+    { id: 'claude-3-5', ownedBy: 'anthropic' },
+    { id: 'gpt-4o-mini' },
+  ];
+
+  it('blank keyword returns the same array reference', () => {
+    expect(filterModels(models, '')).toBe(models);
+    expect(filterModels(models, '   ')).toBe(models);
+  });
+
+  it('matches model id case-insensitively, never ownedBy', () => {
+    expect(filterModels(models, 'GPT').map((m) => m.id)).toEqual([
+      'vendor/GPT-4o',
+      'gpt-4o-mini',
+    ]);
+    expect(filterModels(models, 'anthropic')).toEqual([]);
+    expect(filterModels(models, 'nope')).toEqual([]);
+  });
+});
+
+describe('canSendChat', () => {
+  const ok = {
+    permissionDenied: false,
+    text: '你好',
+    attachmentCount: 0,
+    profileId: 'p1',
+    modelId: 'm1',
+    sending: false,
+    pickInProgress: false,
+  };
+
+  it('accepts text or attachments with profile+model selected', () => {
+    expect(canSendChat(ok)).toBe(true);
+    expect(canSendChat({ ...ok, text: '', attachmentCount: 1 })).toBe(true);
+  });
+
+  it('each conjunct gates sending', () => {
+    expect(canSendChat({ ...ok, permissionDenied: true })).toBe(false);
+    expect(canSendChat({ ...ok, text: '  ', attachmentCount: 0 })).toBe(false);
+    expect(canSendChat({ ...ok, profileId: '' })).toBe(false);
+    expect(canSendChat({ ...ok, modelId: '' })).toBe(false);
+    expect(canSendChat({ ...ok, sending: true })).toBe(false);
+    expect(canSendChat({ ...ok, pickInProgress: true })).toBe(false);
+  });
+});
+
+describe('findPrecedingUserIndex', () => {
+  const messages = [
+    msg({ role: 'user', text: 'q1' }),
+    msg({ role: 'assistant', text: 'a1', status: 'done' }),
+    msg({ role: 'user', text: 'q2' }),
+    msg({ role: 'assistant', text: '', status: 'error' }),
+  ];
+
+  it('finds the nearest preceding user message', () => {
+    expect(findPrecedingUserIndex(messages, 3)).toBe(2);
+    expect(findPrecedingUserIndex(messages, 1)).toBe(0);
+    expect(findPrecedingUserIndex(messages, 2)).toBe(0);
+  });
+
+  it('returns -1 when there is no preceding user', () => {
+    expect(findPrecedingUserIndex(messages, 0)).toBe(-1);
+    expect(
+      findPrecedingUserIndex(
+        [msg({ role: 'assistant', text: 'a', status: 'done' })],
+        1,
+      ),
+    ).toBe(-1);
+    expect(findPrecedingUserIndex([], 0)).toBe(-1);
+  });
+});
+
+describe('domain residual pins', () => {
+  it('imagePlaceholder counts 0/2 like 1', () => {
+    expect(imagePlaceholder(0)).toBe('[图片]');
+    expect(imagePlaceholder(2)).toBe('[图片 ×2]');
+  });
+
+  it('attachmentUri empty strings win over fallbacks (nullish only)', () => {
+    expect(
+      attachmentUri(att({ thumbUri: '', uri: 'file:///f.jpg' })),
+    ).toBe('');
+    expect(attachmentUri(att({ uri: '', localPath: 'file:///p.jpg' }))).toBe(
+      '',
+    );
+  });
+
+  it('insertAtSelection inverted range clamps end up to start', () => {
+    expect(insertAtSelection('abcd', 'X', 3, 1)).toEqual({
+      text: 'abcXd',
+      cursor: 4,
+    });
+    expect(insertAtSelection('abc', '', 1, 3)).toEqual({
+      text: 'a',
+      cursor: 1,
+    });
+    expect(insertAtSelection('', '😀', 0, 0)).toEqual({
+      text: '😀',
+      cursor: 2,
+    });
+  });
+
+  it('isRetryableError string and precedence rows', () => {
+    expect(isRetryableError('Gateway request failed with HTTP 503')).toBe(true);
+    expect(isRetryableError({ status: 503 })).toBe(true);
+    expect(isRetryableError({ status: '503' })).toBe(true);
+    const abortWithStatus = Object.assign(new Error('x'), { status: 500 });
+    abortWithStatus.name = 'AbortError';
+    expect(isRetryableError(abortWithStatus)).toBe(false);
+    expect(
+      isRetryableError(new Error('Gateway request failed with HTTP 200')),
+    ).toBe(false);
+  });
+
+  it('selection fallback with no profiles empties profile and maybe model', () => {
+    expect(
+      resolveSelectionFallback(
+        { profileId: 'gone', modelId: 'm1', thinkingLevel: 'low' },
+        [],
+      ),
+    ).toEqual({ profileId: '', modelId: '', thinkingLevel: 'low' });
+    expect(
+      resolveSelectionFallback(
+        { profileId: '', modelId: 'm1', thinkingLevel: 'low' },
+        [],
+      ),
+    ).toEqual({ profileId: '', modelId: 'm1', thinkingLevel: 'low' });
+  });
+
+  it('upsertSession breaks updatedAt ties by createdAt desc', () => {
+    const older = {
+      id: 'old',
+      title: 't',
+      profileId: 'p',
+      modelId: 'm',
+      thinkingLevel: 'low' as const,
+      createdAt: 1,
+      updatedAt: 5,
+    };
+    const newer = { ...older, id: 'new', createdAt: 9 };
+    expect(upsertSession([older], newer).map((s) => s.id)).toEqual([
+      'new',
+      'old',
+    ]);
+    expect(upsertSession([newer], older).map((s) => s.id)).toEqual([
+      'new',
+      'old',
+    ]);
+  });
+
+  it('status labels cover all four states', () => {
+    expect(MESSAGE_STATUS_LABELS).toEqual({
+      streaming: '生成中',
+      done: '已完成',
+      error: '失败',
+      aborted: '已停止',
+    });
   });
 });

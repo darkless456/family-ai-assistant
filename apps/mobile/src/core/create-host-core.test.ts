@@ -236,6 +236,51 @@ describe('createHostCore plugin lifecycle', () => {
     expect(onTick).not.toHaveBeenCalled();
   });
 
+  it('enabling a plugin with a background job twice is a no-op', async () => {
+    const { core } = await makeHostCore();
+    const init = vi.fn();
+    core.registerPlugin(
+      makePlugin('alpha', {
+        permissions: ['ai.use'],
+        backgroundJob: { id: 'poll', intervalMs: 1000, handler: vi.fn() },
+        init,
+      }),
+    );
+    await core.grantPermissions('alpha', ['ai.use']);
+
+    await core.enablePlugin('alpha');
+    // Regression: the second enable used to re-register the job and
+    // throw DuplicateJobError (registry no-ops, host core did not).
+    await expect(core.enablePlugin('alpha')).resolves.toBeUndefined();
+
+    expect(init).toHaveBeenCalledTimes(1);
+    expect(core.services.scheduler.listJobs().map((j) => j.id)).toEqual([
+      'alpha:poll',
+    ]);
+    expect(core.registry.isEnabled('alpha')).toBe(true);
+    expect(core.gateway.getState('alpha')?.enabled).toBe(true);
+  });
+
+  it('a throwing dispose still clears the gateway enabled flag', async () => {
+    const { core } = await makeHostCore();
+    core.registerPlugin(
+      makePlugin('alpha', {
+        permissions: ['ai.use'],
+        init: () => undefined,
+        dispose: () => {
+          throw new Error('dispose boom');
+        },
+      }),
+    );
+    await core.grantPermissions('alpha', ['ai.use']);
+    await core.enablePlugin('alpha');
+
+    await expect(core.disablePlugin('alpha')).rejects.toThrow('dispose boom');
+    // Regression: the gateway flag used to stay true after this throw.
+    expect(core.registry.isEnabled('alpha')).toBe(false);
+    expect(core.gateway.getState('alpha')?.enabled).toBe(false);
+  });
+
   it('a failing init disposes the half-built context and stays disabled', async () => {
     const { core } = await makeHostCore();
     core.registerPlugin(

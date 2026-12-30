@@ -74,7 +74,9 @@ export const INTENT_DEFINITIONS: {
         requireNonEmptyString(item, 'name', errors);
         if (
           item.quantity !== undefined &&
-          (typeof item.quantity !== 'number' || item.quantity <= 0)
+          (typeof item.quantity !== 'number' ||
+            !Number.isFinite(item.quantity) ||
+            item.quantity <= 0)
         ) {
           errors.push(`items[${index}].quantity must be a positive number`);
         }
@@ -101,14 +103,21 @@ export const INTENT_DEFINITIONS: {
   },
 };
 
+/** Own-property lookup: `in`/indexing would leak Object.prototype members. */
+function ownIntentDefinition(name: string): IntentDefinition | undefined {
+  return Object.prototype.hasOwnProperty.call(INTENT_DEFINITIONS, name)
+    ? (INTENT_DEFINITIONS as Record<string, IntentDefinition>)[name]
+    : undefined;
+}
+
 export function getIntentDefinition(
   name: string,
 ): IntentDefinition | undefined {
-  return (INTENT_DEFINITIONS as Record<string, IntentDefinition>)[name];
+  return ownIntentDefinition(name);
 }
 
 export function isKnownIntent(name: string): name is IntentName {
-  return name in INTENT_DEFINITIONS;
+  return ownIntentDefinition(name) !== undefined;
 }
 
 export class IntentValidationError extends Error {

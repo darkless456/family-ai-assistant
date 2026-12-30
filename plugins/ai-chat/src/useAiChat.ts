@@ -10,9 +10,11 @@ import type {
 } from '@family-ai/plugin-sdk';
 
 import {
+  appendDraftAttachment,
   buildHistoryWithAttachments,
   cleanGeneratedTitle,
   createId,
+  findPrecedingUserIndex,
   isProfileAvailable,
   makeTitle,
   MAX_ATTACHMENTS_PER_MESSAGE,
@@ -20,6 +22,7 @@ import {
   normalizeErrorMessage,
   resetMessageForRetry,
   resolveSelectionFallback,
+  sendableImages,
   upsertSession,
   DEFAULT_TITLE,
 } from './domain';
@@ -365,20 +368,17 @@ export function useAiChat(ctx: PluginContext | null): UseAiChatResult {
         return;
       }
       setPickProgress({ done: 0, total: picked.length });
-      const merged = [...draftAttachmentsRef.current];
+      let merged = [...draftAttachmentsRef.current];
       let exceeded = false;
       for (const [index, file] of picked.entries()) {
         const attachment = await ctx.files.prepareAttachment(file);
-        if (!merged.some((existing) => existing.id === attachment.id)) {
-          merged.push(attachment);
-        }
-        exceeded ||= merged.length > MAX_ATTACHMENTS_PER_MESSAGE;
+        const step = appendDraftAttachment(merged, attachment);
+        merged = step.attachments;
+        exceeded ||= step.exceeded;
         // Publish each prepared image immediately: its thumbnail shows
         // while the rest are still compressing/storing, and a failure
         // mid-batch keeps the images already prepared.
-        persistDraftAttachments(
-          merged.slice(0, MAX_ATTACHMENTS_PER_MESSAGE),
-        );
+        persistDraftAttachments(merged);
         setPickProgress({ done: index + 1, total: picked.length });
       }
       if (exceeded) {
@@ -699,9 +699,7 @@ export function useAiChat(ctx: PluginContext | null): UseAiChatResult {
       return false;
     }
     const trimmed = text.trim();
-    const images = (attachments ?? [])
-      .filter((attachment) => attachment.kind === 'image')
-      .slice(0, MAX_ATTACHMENTS_PER_MESSAGE);
+    const images = sendableImages(attachments ?? []);
     if (!trimmed && images.length === 0) {
       return false;
     }
@@ -812,10 +810,7 @@ export function useAiChat(ctx: PluginContext | null): UseAiChatResult {
       return false;
     }
     const targetIndex = messages.indexOf(target);
-    const userIndex = messages
-      .slice(0, targetIndex)
-      .map((message) => message.role)
-      .lastIndexOf('user');
+    const userIndex = findPrecedingUserIndex(messages, targetIndex);
     if (userIndex < 0) {
       setNotice('找不到对应的提问消息，无法重试');
       return false;
@@ -839,9 +834,9 @@ export function useAiChat(ctx: PluginContext | null): UseAiChatResult {
     await storage.saveMessages(requestSession.id, reset);
 
     const { files } = ctx;
-    const retryImageTotal = (reset[userIndex]?.attachments ?? [])
-      .filter((attachment) => attachment.kind === 'image')
-      .slice(0, MAX_ATTACHMENTS_PER_MESSAGE).length;
+    const retryImageTotal = sendableImages(
+      reset[userIndex]?.attachments ?? [],
+    ).length;
     if (retryImageTotal > 0) {
       setSendProgress({
         phase: 'preparing',

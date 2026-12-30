@@ -1,4 +1,7 @@
-import type { NamespacedStorage } from '@family-ai/plugin-sdk';
+import type {
+  NamespacedStorage,
+  StoredAttachment,
+} from '@family-ai/plugin-sdk';
 import { describe, expect, it } from 'vitest';
 
 import { DEFAULT_SYSTEM_PROMPT } from './domain';
@@ -9,6 +12,7 @@ class FakeNamespacedStorage implements NamespacedStorage {
   readonly data = new Map<string, unknown>();
   readonly corrupt = new Set<string>();
   keysError = false;
+  removeError = false;
 
   async get<T>(key: string): Promise<T | null> {
     if (this.corrupt.has(key)) {
@@ -23,6 +27,9 @@ class FakeNamespacedStorage implements NamespacedStorage {
   }
 
   async remove(key: string): Promise<void> {
+    if (this.removeError) {
+      throw new Error(`remove failed for ${key}`);
+    }
     this.data.delete(key);
     this.corrupt.delete(key);
   }
@@ -105,6 +112,87 @@ describe('AiChatStorage settings', () => {
   });
 });
 
+describe('AiChatStorage draft text', () => {
+  it('defaults to empty and round-trips non-empty text', async () => {
+    const storage = new AiChatStorage(new FakeNamespacedStorage());
+    await expect(storage.loadDraftText()).resolves.toBe('');
+    await storage.saveDraftText('未发送的草稿');
+    await expect(storage.loadDraftText()).resolves.toBe('未发送的草稿');
+  });
+
+  it('saving empty text removes the stored draft', async () => {
+    const fake = new FakeNamespacedStorage();
+    const storage = new AiChatStorage(fake);
+    await storage.saveDraftText('x');
+    await storage.saveDraftText('');
+    expect(fake.data.has('v1:draft')).toBe(false);
+    await expect(storage.loadDraftText()).resolves.toBe('');
+  });
+
+  it('non-string and corrupt stored drafts load as empty', async () => {
+    const fake = new FakeNamespacedStorage();
+    const storage = new AiChatStorage(fake);
+    fake.data.set('v1:draft', 42);
+    await expect(storage.loadDraftText()).resolves.toBe('');
+    fake.corrupt.add('v1:draft');
+    await expect(storage.loadDraftText()).resolves.toBe('');
+    expect(fake.data.has('v1:draft')).toBe(false);
+  });
+});
+
+function attachment(partial?: Partial<StoredAttachment>): StoredAttachment {
+  return {
+    id: 'att-1',
+    kind: 'image',
+    mime: 'image/jpeg',
+    size: 10,
+    localPath: '/attachments/image/a.jpg',
+    hash: 'h1',
+    createdAt: 1,
+    ...partial,
+  };
+}
+
+describe('AiChatStorage draft attachments', () => {
+  it('defaults to empty and round-trips attachments', async () => {
+    const storage = new AiChatStorage(new FakeNamespacedStorage());
+    await expect(storage.loadDraftAttachments()).resolves.toEqual([]);
+    const refs = [attachment()];
+    await storage.saveDraftAttachments(refs);
+    await expect(storage.loadDraftAttachments()).resolves.toEqual(refs);
+  });
+
+  it('saving an empty list removes the stored draft', async () => {
+    const fake = new FakeNamespacedStorage();
+    const storage = new AiChatStorage(fake);
+    await storage.saveDraftAttachments([attachment()]);
+    await storage.saveDraftAttachments([]);
+    expect(fake.data.has('v1:draft-attachments')).toBe(false);
+  });
+
+  it('drops malformed entries, non-array values and corrupt payloads', async () => {
+    const fake = new FakeNamespacedStorage();
+    const storage = new AiChatStorage(fake);
+    const good = attachment();
+    fake.data.set('v1:draft-attachments', [
+      good,
+      null,
+      'junk',
+      { id: 7, localPath: '/x' },
+      { id: 'no-path' },
+      { localPath: '/no-id' },
+    ]);
+    await expect(storage.loadDraftAttachments()).resolves.toEqual([good]);
+
+    fake.data.set('v1:draft-attachments', { nope: true });
+    await expect(storage.loadDraftAttachments()).resolves.toEqual([]);
+
+    fake.corrupt.add('v1:draft-attachments');
+    await expect(storage.loadDraftAttachments()).resolves.toEqual([]);
+    expect(fake.data.has('v1:draft-attachments')).toBe(false);
+  });
+});
+
 describe('AiChatStorage sessions', () => {
   it('loads an empty index and sorts by recency', async () => {
     const fake = new FakeNamespacedStorage();
@@ -160,6 +248,23 @@ describe('AiChatStorage sessions', () => {
     expect(remaining.map((s) => s.id)).toEqual(['b']);
     await expect(storage.loadMessages('a')).resolves.toEqual([]);
     await expect(storage.loadMessages('b')).resolves.toHaveLength(1);
+  });
+
+  it('deleting a missing session is a no-op for the index', async () => {
+    const storage = new AiChatStorage(new FakeNamespacedStorage());
+    await storage.upsertSession(session({ id: 'a' }));
+    const remaining = await storage.deleteSession('missing');
+    expect(remaining.map((s) => s.id)).toEqual(['a']);
+  });
+
+  it('deleteSession still removes messages when the index is corrupt', async () => {
+    const fake = new FakeNamespacedStorage();
+    const storage = new AiChatStorage(fake);
+    await storage.saveMessages('a', [message({})]);
+    fake.corrupt.add('v1:sessions:index');
+
+    await expect(storage.deleteSession('a')).resolves.toEqual([]);
+    expect(fake.data.has('v1:sessions:a:messages')).toBe(false);
   });
 });
 
@@ -217,5 +322,83 @@ describe('AiChatStorage.clearSessions', () => {
 
     expect(fake.data.has('v1:sessions:index')).toBe(false);
     expect(fake.data.has('v1:sessions:a:messages')).toBe(false);
+  });
+});
+
+describe('AiChatStorage corrupt-shape hardening', () => {
+  it('safeGet swallows a failing cleanup remove and still returns defaults', async () => {
+    const fake = new FakeNamespacedStorage();
+    fake.corrupt.add('v1:settings');
+    fake.removeError = true;
+    const storage = new AiChatStorage(fake);
+
+    const settings = await storage.loadSettings();
+    expect(settings.thinkingLevel).toBe('medium');
+  });
+
+  it('loadSessionIndex drops non-object entries instead of crashing the sort', async () => {
+    const fake = new FakeNamespacedStorage();
+    fake.data.set('v1:sessions:index', [
+      null,
+      'junk',
+      42,
+      session({ id: 'ok' }),
+    ]);
+    const storage = new AiChatStorage(fake);
+    await expect(storage.loadSessionIndex()).resolves.toEqual([
+      session({ id: 'ok' }),
+    ]);
+  });
+
+  it('loadMessages drops non-object entries', async () => {
+    const fake = new FakeNamespacedStorage();
+    const good = message({ id: 'good' });
+    fake.data.set('v1:sessions:s1:messages', [null, 'junk', good]);
+    const storage = new AiChatStorage(fake);
+    await expect(storage.loadMessages('s1')).resolves.toEqual([good]);
+  });
+
+  it('whitespace-only draft text is kept (only empty string removes)', async () => {
+    const storage = new AiChatStorage(new FakeNamespacedStorage());
+    await storage.saveDraftText('   ');
+    await expect(storage.loadDraftText()).resolves.toBe('   ');
+  });
+
+  it('draft attachments load uncapped and unfiltered by kind', async () => {
+    const fake = new FakeNamespacedStorage();
+    const refs = Array.from({ length: 6 }, (_, i) =>
+      attachment({ id: `a${i}`, kind: i === 0 ? 'file' : 'image' }),
+    );
+    const storage = new AiChatStorage(fake);
+    await storage.saveDraftAttachments(refs);
+    await expect(storage.loadDraftAttachments()).resolves.toEqual(refs);
+    // The stored value is a copy: later mutation of the input array
+    // must not leak into what was saved.
+    refs.push(attachment({ id: 'late' }));
+    const stored = fake.data.get('v1:draft-attachments') as unknown[];
+    expect(stored).toHaveLength(6);
+  });
+
+  it('clearSessions keeps drafts and tolerates per-key remove failures', async () => {
+    const fake = new FakeNamespacedStorage();
+    const storage = new AiChatStorage(fake);
+    await storage.saveDraftText('draft');
+    await storage.saveDraftAttachments([attachment()]);
+    await storage.upsertSession(session({ id: 'a' }));
+    await storage.saveMessages('a', [message({})]);
+    fake.data.set('v1:sessions:foo:messages:extra', [message({})]);
+
+    await storage.clearSessions();
+
+    await expect(storage.loadDraftText()).resolves.toBe('draft');
+    await expect(storage.loadDraftAttachments()).resolves.toHaveLength(1);
+    expect(fake.data.has('v1:sessions:foo:messages:extra')).toBe(true);
+    expect(fake.data.has('v1:sessions:a:messages')).toBe(false);
+
+    // A failing remove must not abort clearing the remaining keys.
+    await storage.upsertSession(session({ id: 'b' }));
+    await storage.saveMessages('b', [message({})]);
+    fake.removeError = true;
+    await expect(storage.clearSessions()).resolves.toBeUndefined();
   });
 });

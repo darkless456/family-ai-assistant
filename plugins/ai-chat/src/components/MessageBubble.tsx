@@ -17,6 +17,7 @@ import {
   messageImages,
   shouldRenderMessageBubble,
   shouldShowRetryButton,
+  streamingLabelFor,
 } from '../domain';
 import type { ChatStoredMessage, ImageSendProgress } from '../types';
 
@@ -284,17 +285,7 @@ export function MessageBubble({
   const isThinking =
     message.status === 'streaming' && !message.text && !!message.reasoning;
   const metaParts = buildMessageMeta(message);
-  // Image sends report their own phase ahead of the generic streaming
-  // labels until the first delta arrives and clears the progress.
-  const streamingLabel = sendProgress
-    ? sendProgress.phase === 'preparing'
-      ? `正在准备图片 ${sendProgress.done}/${sendProgress.total}…`
-      : '正在上传图片…'
-    : message.retryCount && message.retryCount > 0
-      ? `网络不稳定，正在重试（第 ${message.retryCount} 次）…`
-      : message.reasoning && !message.text
-        ? '思考中…'
-        : '生成中…';
+  const streamingLabel = streamingLabelFor(message, sendProgress);
 
   return (
     <View style={styles.row}>

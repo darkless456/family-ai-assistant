@@ -5,6 +5,8 @@ import {
   control,
   createTheme,
   darkTheme,
+  focusRing,
+  fontFamily,
   fontSize,
   gradient,
   lightTheme,
@@ -50,6 +52,44 @@ describe('createTheme defaults', () => {
     });
     expect(theme.scheme).toBe('light');
     expect(theme.tint).toBe('nova');
+  });
+
+  it('invalid scheme and tint fall back independently', () => {
+    const badScheme = createTheme({ scheme: 'sepia' as never, tint: 'rose' });
+    expect(badScheme.scheme).toBe('light');
+    expect(badScheme.tint).toBe('rose');
+    expect(badScheme.color.accent.primary).toBe(accentTints.rose.light.accent);
+
+    const badTint = createTheme({ scheme: 'dark', tint: 'nope' as never });
+    expect(badTint.scheme).toBe('dark');
+    expect(badTint.tint).toBe('nova');
+    expect(badTint.color.page).toBe(darkTheme.color.page);
+  });
+
+  it('prototype-chain tint names fall back to nova instead of crashing', () => {
+    // Regression: `tint in accentTints` accepted inherited members such as
+    // 'toString', then dereferenced accentTints['toString']['light'].
+    for (const tint of [
+      'toString',
+      'constructor',
+      '__proto__',
+      'hasOwnProperty',
+      'valueOf',
+      '',
+      'NOVA',
+      ' nova',
+    ]) {
+      const theme = createTheme({ tint: tint as never });
+      expect(theme.tint, tint).toBe('nova');
+      expect(theme.color.accent.primary, tint).toBe(
+        accentTints.nova.light.accent,
+      );
+    }
+  });
+
+  it('falls back for case-mismatched schemes', () => {
+    expect(createTheme({ scheme: 'Dark' as never }).scheme).toBe('light');
+    expect(createTheme({ scheme: 'DARK' as never }).scheme).toBe('light');
   });
 });
 
@@ -193,5 +233,138 @@ describe('token scales', () => {
     expect(darkTheme.radius).toBe(lightTheme.radius);
     expect(darkTheme.motion).toBe(lightTheme.motion);
     expect(darkTheme.control).toBe(lightTheme.control);
+    expect(darkTheme.fontSize).toBe(lightTheme.fontSize);
+    expect(darkTheme.focusRing).toBe(lightTheme.focusRing);
+    expect(darkTheme.gradient).toBe(lightTheme.gradient);
+    // Scheme-built sections are fresh objects with equal values.
+    expect(darkTheme.typography).not.toBe(lightTheme.typography);
+    expect(createTheme().typography).toEqual(createTheme().typography);
+    expect(createTheme().elevation).not.toBe(createTheme().elevation);
+  });
+
+  it('every scheme x tint accent linkage matches accentTints', () => {
+    for (const scheme of ['light', 'dark'] as const) {
+      for (const tint of TINT_IDS) {
+        const theme = createTheme({ scheme, tint });
+        const expected = accentTints[tint][scheme];
+        expect(theme.color.accent.primary, `${scheme}.${tint}`).toBe(expected.accent);
+        expect(theme.color.accent.pressed, `${scheme}.${tint}`).toBe(expected.pressed);
+        expect(theme.color.accent.wash, `${scheme}.${tint}`).toBe(expected.wash);
+        expect(theme.color.accent.ink, `${scheme}.${tint}`).toBe(expected.ink);
+        // Fixed hues stay pinned regardless of scheme+tint.
+        expect(theme.color.hue.models).toBe(accentTints.nova[scheme].accent);
+        expect(theme.color.hue.data).toBe(accentTints.rose[scheme].accent);
+      }
+    }
+  });
+
+  it('all semantic color leaves differ between schemes', () => {
+    const light = new Map<string, string>();
+    collectStrings(lightTheme.color, 'color', light);
+    const dark = new Map<string, string>();
+    collectStrings(darkTheme.color, 'color', dark);
+    expect([...dark.keys()].sort()).toEqual([...light.keys()].sort());
+    for (const [path, value] of light) {
+      expect(dark.get(path), path).not.toBe(value);
+    }
+  });
+
+  it('heading follows primary text; dark surface.primary equals sheetCell', () => {
+    for (const theme of [lightTheme, darkTheme]) {
+      expect(theme.typography.heading.color).toBe(theme.color.text.primary);
+      expect(theme.color.background).toBe(theme.color.page);
+    }
+    expect(darkTheme.color.surface.primary).toBe(
+      darkTheme.color.surface.sheetCell,
+    );
+    expect(lightTheme.color.surface.primary).toBe(lightTheme.color.page);
+    expect(darkTheme.color.surface.primary).not.toBe(darkTheme.color.page);
+  });
+
+  it('pins focusRing, fontFamily stacks and easing curves', () => {
+    expect(focusRing).toEqual({ width: 2, offset: 2 });
+    expect(fontFamily.sans[0]).toBe('-apple-system');
+    expect(fontFamily.sans.at(-1)).toBe('sans-serif');
+    expect(fontFamily.mono[0]).toBe('ui-monospace');
+    expect(fontFamily.mono.at(-1)).toBe('monospace');
+    expect(new Set(fontFamily.sans).size).toBe(fontFamily.sans.length);
+    expect(new Set(fontFamily.mono).size).toBe(fontFamily.mono.length);
+    expect(motion.easing).toEqual({
+      standard: [0.2, 0, 0, 1],
+      out: [0.16, 1, 0.3, 1],
+      in: [0.4, 0, 1, 1],
+      spring: [0.3, 1.12, 0.5, 1],
+    });
+    expect(motion.rise).toBe(6);
+    expect(gradient.stops).toEqual([0, 0.46, 1]);
+  });
+
+  it('pins radius panel/tail and typography metrics', () => {
+    expect(radius.panel).toBe(12);
+    expect(radius.panel).toBe(radius.md);
+    expect(radius.tail).toBe(6);
+    expect(radius.xs).toBeLessThan(radius.tail);
+    expect(radius.tail).toBeLessThan(radius.sm);
+
+    const theme = createTheme();
+    expect(theme.typography.title).toMatchObject({
+      fontSize: 22,
+      lineHeight: 30,
+      fontWeight: '700',
+    });
+    expect(theme.typography.heading).toMatchObject({
+      fontSize: 17,
+      lineHeight: 23,
+      fontWeight: '600',
+    });
+    expect(theme.typography.body).toMatchObject({
+      fontSize: 16,
+      lineHeight: 24,
+      fontWeight: '400',
+    });
+    expect(theme.typography.caption).toMatchObject({
+      fontSize: 13,
+      lineHeight: 18,
+      fontWeight: '400',
+    });
+    expect(theme.typography.group).toMatchObject({
+      fontSize: 13,
+      lineHeight: 18,
+      fontWeight: '500',
+    });
+    for (const style of Object.values(theme.typography)) {
+      expect(style.lineHeight).toBeGreaterThan(style.fontSize);
+    }
+    expect(fontSize.sm).toBe(theme.typography.caption.fontSize);
+    expect(fontSize.md).toBe(theme.typography.body.fontSize);
+    expect(fontSize.lg).toBe(theme.typography.title.fontSize);
+  });
+
+  it('dark elevation is stronger at every non-settled level, offsets stay 0', () => {
+    for (const level of ['resting', 'lifted', 'floating', 'floatingRaised'] as const) {
+      expect(
+        darkTheme.elevation[level].shadowOpacity,
+        level,
+      ).toBeGreaterThan(lightTheme.elevation[level].shadowOpacity);
+      expect(darkTheme.elevation[level].shadowOffset.width).toBe(0);
+      expect(lightTheme.elevation[level].shadowOffset.width).toBe(0);
+    }
+    expect(darkTheme.elevation.settled.shadowOpacity).toBe(0);
+    expect(darkTheme.elevation.settled.shadowColor).toBe('transparent');
+  });
+
+  it('accent tints are pairwise distinct and pressed/ink differ from accent', () => {
+    const lightAccents = TINT_IDS.map((t) => accentTints[t].light.accent);
+    expect(new Set(lightAccents).size).toBe(TINT_IDS.length);
+    for (const tint of TINT_IDS) {
+      for (const scheme of ['light', 'dark'] as const) {
+        const values = accentTints[tint][scheme];
+        expect(values.pressed).not.toBe(values.accent);
+        expect(values.ink).not.toBe(values.accent);
+      }
+      expect(accentTints[tint].light.accent).not.toBe(
+        accentTints[tint].dark.accent,
+      );
+    }
   });
 });
