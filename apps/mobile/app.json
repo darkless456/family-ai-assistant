@@ -2,6 +2,7 @@
   "expo": {
     "name": "家庭AI管家",
     "slug": "family-ai-assistant",
+    "scheme": "familyaiguide",
     "version": "0.1.0",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
@@ -20,7 +21,8 @@
     },
     "plugins": [
       "expo-sqlite",
-      "expo-secure-store"
+      "expo-secure-store",
+      "expo-dev-client"
     ]
   }
 }
