@@ -3,6 +3,15 @@ name: Android Release
 # Push a tag like v1.2.3 to build an arm64-v8a-only release APK and attach it
 # to a GitHub Release. workflow_dispatch allows a dry run (artifact only, no
 # Release is created) to verify the build before cutting a real tag.
+#
+# Readability: steps are numbered [1]..[14] to match the sidebar, every shell
+# step prints a start banner with its elapsed time, and the long Gradle build
+# streams timestamped output plus a 30s heartbeat so a quiet task never looks
+# stuck. The `always()` summary step writes a result table (status, version,
+# signing mode, APK size, SHA-256) to the run summary at the top of the run
+# page, and a failed Gradle build uploads its full log as an artifact.
+run-name: Android Release · ${{ github.ref_name }}
+
 on:
   push:
     tags: ["v*"]
@@ -13,32 +22,34 @@ permissions:
 
 jobs:
   build-apk:
+    name: Build arm64-v8a release APK
     runs-on: ubuntu-latest
+    timeout-minutes: 60 # a hung build fails at 60m instead of spinning forever
     steps:
-      - name: Checkout
+      - name: "[1] Checkout"
         uses: actions/checkout@v4
 
-      - name: Install pnpm (version from package.json packageManager)
+      - name: "[2] Install pnpm (version from package.json packageManager)"
         uses: pnpm/action-setup@v4
 
-      - name: Setup Node.js
+      - name: "[3] Setup Node.js 22 (pnpm cache)"
         uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: pnpm
 
-      - name: Setup Java
+      - name: "[4] Setup JDK 17"
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
 
-      - name: Setup Gradle
+      - name: "[5] Setup Gradle (cache)"
         uses: gradle/actions/setup-gradle@v4
 
       # Versions must match apps/mobile/android (Expo defaults: compileSdk 37,
       # build-tools 37.0.0, NDK 27.1.12297006).
-      - name: Setup Android SDK
+      - name: "[6] Setup Android SDK (API 37 / build-tools 37 / NDK 27)"
         uses: android-actions/setup-android@v3
         with:
           packages: |
@@ -47,12 +58,17 @@ jobs:
             build-tools;37.0.0
             ndk;27.1.12297006
 
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+      - name: "[7] Install JS dependencies"
+        run: |
+          echo "▶ [7] Install JS dependencies — started $(date -u +%H:%M:%SZ)"
+          START_TS=$(date +%s)
+          pnpm install --frozen-lockfile
+          echo "✅ [7] Install JS dependencies — done in $(( $(date +%s) - START_TS ))s"
 
-      - name: Derive version from tag
+      - name: "[8] Resolve version & asset name"
         id: version
         run: |
+          echo "▶ [8] Resolve version & asset name — ref_type=$GITHUB_REF_TYPE ref_name=$GITHUB_REF_NAME"
           if [ "$GITHUB_REF_TYPE" = "tag" ]; then
             VERSION="${GITHUB_REF_NAME#v}"
             ASSET="family-ai-assistant-${GITHUB_REF_NAME}-arm64-v8a.apk"
@@ -60,42 +76,61 @@ jobs:
             VERSION="0.1.0"
             ASSET="family-ai-assistant-dev.${GITHUB_RUN_NUMBER}-arm64-v8a.apk"
           fi
-          echo "version_name=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "version_code=$GITHUB_RUN_NUMBER" >> "$GITHUB_OUTPUT"
-          echo "asset_name=$ASSET" >> "$GITHUB_OUTPUT"
+          echo "    versionName=$VERSION versionCode=$GITHUB_RUN_NUMBER asset=$ASSET"
+          {
+            echo "version_name=$VERSION"
+            echo "version_code=$GITHUB_RUN_NUMBER"
+            echo "asset_name=$ASSET"
+          } >> "$GITHUB_OUTPUT"
+          echo "✅ [8] Resolve version & asset name — done"
 
       # .env.prod is gitignored and never reaches CI, so write .env.local
       # (auto-loaded by Expo) from repo secrets. Unset secrets leave empty
       # values: the app then starts without a seeded AI gateway (BYOK).
-      - name: Write .env.local from secrets
+      - name: "[9] Write .env.local from secrets"
         env:
           EXPO_PUBLIC_AI_API_BASE_URL: ${{ secrets.EXPO_PUBLIC_AI_API_BASE_URL }}
           EXPO_PUBLIC_AI_API_KEY: ${{ secrets.EXPO_PUBLIC_AI_API_KEY }}
         run: |
+          echo "▶ [9] Write .env.local from secrets"
           {
             printf 'EXPO_PUBLIC_AI_API_BASE_URL=%s\n' "$EXPO_PUBLIC_AI_API_BASE_URL"
             printf 'EXPO_PUBLIC_AI_API_KEY=%s\n' "$EXPO_PUBLIC_AI_API_KEY"
           } > apps/mobile/.env.local
+          # Report only set/missing, never the secret values themselves.
+          for KEY in EXPO_PUBLIC_AI_API_BASE_URL EXPO_PUBLIC_AI_API_KEY; do
+            if [ -n "${!KEY}" ]; then
+              echo "    $KEY: set"
+            else
+              echo "    $KEY: empty (app starts in BYOK mode)"
+            fi
+          done
+          echo "✅ [9] Write .env.local from secrets — done"
 
       # Optional: set ANDROID_KEYSTORE_BASE64 (+ the three fields below) as
       # repo secrets to sign with a real keystore. Without them the release
       # build falls back to the debug keystore (see app/build.gradle).
       # NB: the secrets context is not allowed in `if:` conditions, so pass
       # the secret via env and test it in shell instead.
-      - name: Decode release keystore
+      - name: "[10] Decode release keystore"
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
         run: |
+          echo "▶ [10] Decode release keystore"
           if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
             mkdir -p "$RUNNER_TEMP/keystore"
             printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/keystore/release.keystore"
+            echo "✅ [10] Decode release keystore — decoded $(wc -c < "$RUNNER_TEMP/keystore/release.keystore") bytes"
           else
-            echo "ANDROID_KEYSTORE_BASE64 not set; release build will fall back to debug signing"
+            echo "::warning::ANDROID_KEYSTORE_BASE64 not set; release build will fall back to debug signing"
+            echo "✅ [10] Decode release keystore — skipped (debug signing fallback)"
           fi
 
       # -PreactNativeArchitectures=arm64-v8a overrides the multi-ABI default
       # in gradle.properties, so the APK contains arm64-v8a native libs only.
-      - name: Build arm64-v8a release APK
+      # --console=plain keeps Gradle from drawing progress bars that render
+      # as a frozen log in the web UI; every line is timestamped instead.
+      - name: "[11] Build arm64-v8a release APK (Gradle assembleRelease)"
         working-directory: apps/mobile/android
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -103,39 +138,171 @@ jobs:
           RELEASE_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           RELEASE_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
+          LOG_FILE="$RUNNER_TEMP/gradle-build.log"
+          START_TS=$(date +%s)
+          echo "▶ [11] Build arm64-v8a release APK"
+          echo "    versionName=${{ steps.version.outputs.version_name }} versionCode=${{ steps.version.outputs.version_code }} architectures=arm64-v8a"
+          echo "    started=$(date -u +%H:%M:%SZ) — streaming timestamped Gradle output (log: $LOG_FILE)"
           # Only point Gradle at the release keystore when it was decoded above;
           # unset RELEASE_STORE_FILE makes build.gradle fall back to debug signing.
           if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
             export RELEASE_STORE_FILE="$RUNNER_TEMP/keystore/release.keystore"
+            echo "    signing=release keystore (ANDROID_KEYSTORE_BASE64 is set)"
+          else
+            echo "::warning::signing=debug keystore fallback (ANDROID_KEYSTORE_BASE64 is not set)"
           fi
+          # Heartbeat: some Gradle tasks (native compile, JS bundling) stay
+          # silent for minutes. Print a line every 30s so the log visibly
+          # advances and the elapsed time is always known.
+          (
+            while sleep 30; do
+              echo "[$(date -u +%H:%M:%SZ)] … Gradle still running — elapsed $(( $(date +%s) - START_TS ))s"
+            done
+          ) &
+          HEARTBEAT_PID=$!
+          trap 'kill "$HEARTBEAT_PID" 2>/dev/null || true' EXIT
+          set +e
           ./gradlew :app:assembleRelease \
             -PreactNativeArchitectures=arm64-v8a \
             -PversionCode="${{ steps.version.outputs.version_code }}" \
             -PversionName="${{ steps.version.outputs.version_name }}" \
-            --stacktrace
+            --console=plain \
+            --stacktrace 2>&1 \
+            | while IFS= read -r line || [ -n "$line" ]; do
+                printf '[%s] %s\n' "$(date -u +%H:%M:%SZ)" "$line"
+              done \
+            | tee "$LOG_FILE"
+          GRADLE_STATUS=${PIPESTATUS[0]}
+          set -e
+          kill "$HEARTBEAT_PID" 2>/dev/null || true
+          wait "$HEARTBEAT_PID" 2>/dev/null || true
+          trap - EXIT
+          ELAPSED=$(( $(date +%s) - START_TS ))
+          if [ "$GRADLE_STATUS" -ne 0 ]; then
+            echo "::error::[11] Build arm64-v8a release APK — FAILED: Gradle exited $GRADLE_STATUS after ${ELAPSED}s"
+            echo "::error::Last 80 lines of the build log (full log is uploaded as an artifact on this run):"
+            tail -n 80 "$LOG_FILE"
+            exit "$GRADLE_STATUS"
+          fi
+          echo "✅ [11] Build arm64-v8a release APK — SUCCESS in ${ELAPSED}s"
 
-      - name: Stage and verify APK
+      - name: "[12] Verify & stage APK (ABI check, size, SHA-256)"
+        id: verify
         run: |
+          echo "▶ [12] Verify & stage APK — started $(date -u +%H:%M:%SZ)"
+          START_TS=$(date +%s)
           APK="apps/mobile/android/app/build/outputs/apk/release/app-release.apk"
+          if [ ! -f "$APK" ]; then
+            echo "::error::[12] Expected APK not found: $APK"
+            ls -R apps/mobile/android/app/build/outputs 2>/dev/null || true
+            exit 1
+          fi
           cp "$APK" "$RUNNER_TEMP/${{ steps.version.outputs.asset_name }}"
           # Fail if any non-arm64-v8a native library slipped into the APK.
           if unzip -l "$APK" | awk '{print $4}' | grep '^lib/' | grep -qv '^lib/arm64-v8a/'; then
-            echo "::error::APK contains non-arm64-v8a native libraries"
+            echo "::error::[12] APK contains non-arm64-v8a native libraries"
+            unzip -l "$APK" | grep '^lib/' || true
             exit 1
           fi
-          unzip -l "$APK" | grep '^lib/' | sed 's|^lib/\([^/]*\)/.*|\1|' | sort -u
+          ABIS="$(unzip -l "$APK" | awk '{print $4}' | grep '^lib/' | sed 's|^lib/\([^/]*\)/.*|\1|' | sort -u || true)"
+          SIZE_BYTES=$(stat -c%s "$APK")
+          SIZE_HUMAN=$(numfmt --to=iec --suffix=B "$SIZE_BYTES" 2>/dev/null || echo "${SIZE_BYTES}B")
+          SHA256=$(sha256sum "$APK" | awk '{print $1}')
+          echo "    asset=${{ steps.version.outputs.asset_name }}"
+          echo "    native ABIs: ${ABIS:-none}"
+          echo "    size=$SIZE_HUMAN ($SIZE_BYTES bytes) sha256=$SHA256"
+          {
+            echo "size_bytes=$SIZE_BYTES"
+            echo "size_human=$SIZE_HUMAN"
+            echo "sha256=$SHA256"
+          } >> "$GITHUB_OUTPUT"
+          echo "✅ [12] Verify & stage APK — done in $(( $(date +%s) - START_TS ))s"
 
-      - name: Upload workflow artifact
+      - name: "[13] Upload workflow artifact"
         uses: actions/upload-artifact@v4
         with:
           name: ${{ steps.version.outputs.asset_name }}
           path: ${{ runner.temp }}/${{ steps.version.outputs.asset_name }}
           if-no-files-found: error
+          # The APK is already a compressed zip; storing it uncompressed
+          # makes the upload step noticeably faster.
+          compression-level: 0
 
-      - name: Create GitHub Release with APK
+      - name: "[14] Create GitHub Release with APK (tag pushes only)"
         if: ${{ github.ref_type == 'tag' }}
         uses: softprops/action-gh-release@v2
         with:
           files: ${{ runner.temp }}/${{ steps.version.outputs.asset_name }}
           generate_release_notes: true
           fail_on_unmatched_files: true
+
+      # Only runs when an earlier step failed; makes the Gradle failure
+      # diagnosable without scrolling the (huge) live log.
+      - name: Upload Gradle build log (on failure)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gradle-build-${{ github.run_number }}.log
+          path: ${{ runner.temp }}/gradle-build.log
+          if-no-files-found: warn
+
+      - name: Write job summary
+        if: always()
+        env:
+          JOB_STATUS: ${{ job.status }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          SHORT_SHA: ${{ github.sha }}
+          VERSION_NAME: ${{ steps.version.outputs.version_name }}
+          VERSION_CODE: ${{ steps.version.outputs.version_code }}
+          ASSET_NAME: ${{ steps.version.outputs.asset_name }}
+          APK_SIZE: ${{ steps.verify.outputs.size_human }}
+          APK_SIZE_BYTES: ${{ steps.verify.outputs.size_bytes }}
+          APK_SHA256: ${{ steps.verify.outputs.sha256 }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          case "$JOB_STATUS" in
+            success)
+              STATUS_LINE="✅ **Success** — APK built, verified and uploaded."
+              ;;
+            failure)
+              STATUS_LINE="❌ **Failed** — see the red step above for the failing stage. If the Gradle build failed, its full log is attached to this run as the \`gradle-build-<run>.log\` artifact."
+              ;;
+            cancelled)
+              STATUS_LINE="⏹️ **Cancelled** — the build was stopped before finishing."
+              ;;
+            *)
+              STATUS_LINE="⚪ **$JOB_STATUS**"
+              ;;
+          esac
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            SIGNING="release keystore"
+          else
+            SIGNING="debug keystore (fallback — \`ANDROID_KEYSTORE_BASE64\` not set)"
+          fi
+          {
+            echo "## 📱 Android Release Build"
+            echo
+            echo "$STATUS_LINE"
+            echo
+            echo "| | |"
+            echo "|---|---|"
+            echo "| Version | ${VERSION_NAME:-—} (versionCode ${VERSION_CODE:-—}) |"
+            echo "| Asset | \`${ASSET_NAME:-—}\` |"
+            echo "| ABI | arm64-v8a only |"
+            echo "| Signing | $SIGNING |"
+            echo "| APK size | ${APK_SIZE:-—}${APK_SIZE_BYTES:+ ($APK_SIZE_BYTES bytes)} |"
+            echo "| SHA-256 | \`${APK_SHA256:-—}\` |"
+            echo "| Ref | \`$REF_NAME\` @ \`${SHORT_SHA:0:7}\` |"
+            echo "| Run | [View workflow run]($RUN_URL) |"
+            echo
+            if [ "$JOB_STATUS" = "success" ]; then
+              if [ "$REF_TYPE" = "tag" ]; then
+                echo "📦 Attached to the GitHub Release for tag \`$REF_NAME\`."
+              else
+                echo "📦 Available as a workflow artifact on this run (tag pushes also create a GitHub Release)."
+              fi
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "📋 Job summary written — status: $JOB_STATUS"
