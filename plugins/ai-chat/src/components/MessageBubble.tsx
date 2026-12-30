@@ -18,7 +18,7 @@ import {
   shouldRenderMessageBubble,
   shouldShowRetryButton,
 } from '../domain';
-import type { ChatStoredMessage } from '../types';
+import type { ChatStoredMessage, ImageSendProgress } from '../types';
 
 export interface MessageBubbleProps {
   message: ChatStoredMessage;
@@ -32,6 +32,13 @@ export interface MessageBubbleProps {
    * WeChat-style, until the reply succeeds or is superseded).
    */
   retryTargetId?: string;
+  /**
+   * In-flight image send progress, set only on the streaming assistant
+   * reply of an image message: local preparation shows a per-image
+   * count plus a determinate bar, the gateway upload is indeterminate
+   * (spinner + label) until the first delta clears it.
+   */
+  sendProgress?: ImageSendProgress | null;
 }
 
 /**
@@ -50,6 +57,7 @@ export function MessageBubble({
   message,
   onRetry,
   retryTargetId,
+  sendProgress,
 }: MessageBubbleProps) {
   const theme = useTheme();
   const isUser = message.role === 'user';
@@ -253,6 +261,19 @@ export function MessageBubble({
       ...theme.typography.caption,
       color: theme.color.text.secondary,
     },
+    // Determinate preparation bar: row halves share flexGrow in
+    // done:remaining proportion, avoiding measured-width math.
+    progressTrack: {
+      flexDirection: 'row',
+      height: 4,
+      borderRadius: theme.radius.pill,
+      backgroundColor: theme.color.surface.inset,
+      marginTop: theme.spacing.xs,
+      overflow: 'hidden',
+    },
+    progressFill: {
+      backgroundColor: theme.color.accent.primary,
+    },
   });
 
   // No reasoning yet while streaming: the streaming row says 思考中… instead
@@ -263,6 +284,17 @@ export function MessageBubble({
   const isThinking =
     message.status === 'streaming' && !message.text && !!message.reasoning;
   const metaParts = buildMessageMeta(message);
+  // Image sends report their own phase ahead of the generic streaming
+  // labels until the first delta arrives and clears the progress.
+  const streamingLabel = sendProgress
+    ? sendProgress.phase === 'preparing'
+      ? `正在准备图片 ${sendProgress.done}/${sendProgress.total}…`
+      : '正在上传图片…'
+    : message.retryCount && message.retryCount > 0
+      ? `网络不稳定，正在重试（第 ${message.retryCount} 次）…`
+      : message.reasoning && !message.text
+        ? '思考中…'
+        : '生成中…';
 
   return (
     <View style={styles.row}>
@@ -363,19 +395,33 @@ export function MessageBubble({
           ) : null}
 
           {message.status === 'streaming' ? (
-            <View style={styles.streamingRow}>
-              <ActivityIndicator
-                size="small"
-                color={theme.color.accent.primary}
-              />
-              <Text style={styles.streamingText}>
-                {message.retryCount && message.retryCount > 0
-                  ? `网络不稳定，正在重试（第 ${message.retryCount} 次）…`
-                  : message.reasoning && !message.text
-                    ? '思考中…'
-                    : '生成中…'}
-              </Text>
-            </View>
+            <>
+              <View style={styles.streamingRow}>
+                <ActivityIndicator
+                  size="small"
+                  color={theme.color.accent.primary}
+                />
+                <Text style={styles.streamingText}>{streamingLabel}</Text>
+              </View>
+              {sendProgress?.phase === 'preparing' ? (
+                <View style={styles.progressTrack}>
+                  <View
+                    style={[
+                      styles.progressFill,
+                      { flex: sendProgress.done },
+                    ]}
+                  />
+                  <View
+                    style={{
+                      flex: Math.max(
+                        0,
+                        sendProgress.total - sendProgress.done,
+                      ),
+                    }}
+                  />
+                </View>
+              ) : null}
+            </>
           ) : null}
 
             </View>

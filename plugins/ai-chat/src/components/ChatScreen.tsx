@@ -167,7 +167,8 @@ export function ChatScreen(props: RouteSlotProps) {
     (chat.draftText.trim() !== '' || chat.draftAttachments.length > 0) &&
     chat.selection.profileId !== '' &&
     chat.selection.modelId !== '' &&
-    !chat.sending;
+    !chat.sending &&
+    !chat.pickProgress;
 
   const handleSend = (): void => {
     void chat.send(chat.draftText, chat.draftAttachments).then((started) => {
@@ -274,6 +275,11 @@ export function ChatScreen(props: RouteSlotProps) {
               message={item}
               onRetry={(messageId) => void chat.retry(messageId)}
               retryTargetId={retryTargetId}
+              sendProgress={
+                item.role === 'assistant' && item.status === 'streaming'
+                  ? chat.sendProgress
+                  : null
+              }
             />
           );
         }}
@@ -327,6 +333,7 @@ export function ChatScreen(props: RouteSlotProps) {
           panelHeight={keyboardHeight > 0 ? keyboardHeight : undefined}
           attachments={chat.draftAttachments}
           onRemoveAttachment={chat.removeDraftAttachment}
+          pickProgress={chat.pickProgress}
         />
       </View>
       </KeyboardAvoidingView>

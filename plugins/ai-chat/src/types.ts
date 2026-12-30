@@ -60,6 +60,23 @@ export interface ChatStoredMessage {
   createdAt: number;
 }
 
+/** Count-based progress for batch image work (picking or sending). */
+export interface AttachmentProgress {
+  done: number;
+  total: number;
+}
+
+/**
+ * In-flight image send state shown on the streaming assistant bubble:
+ * `preparing` counts local data-URL reads (image by image), `uploading`
+ * covers the gateway POST until the first streamed delta arrives (the
+ * host `fetch` exposes no byte-level upload progress, so this phase is
+ * necessarily indeterminate).
+ */
+export interface ImageSendProgress extends AttachmentProgress {
+  phase: 'preparing' | 'uploading';
+}
+
 /** profile + model + thinking selection, shared by draft and session state. */
 export interface SelectionState {
   profileId: string;

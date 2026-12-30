@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   Image,
   Keyboard,
   Pressable,
   StyleSheet,
+  Text,
   View,
 } from 'react-native';
 
@@ -26,6 +28,7 @@ import Animated, {
 } from 'react-native-reanimated';
 
 import { attachmentUri, insertAtSelection } from '../domain';
+import type { AttachmentProgress } from '../types';
 import { AttachPanel, DEFAULT_PANEL_HEIGHT } from './AttachPanel';
 
 export interface ComposerProps {
@@ -46,6 +49,8 @@ export interface ComposerProps {
   /** Draft images shown as a removable thumbnail strip. */
   attachments?: readonly StoredAttachment[];
   onRemoveAttachment?: (attachmentId: string) => void;
+  /** Batch progress while picked images are compressed/stored. */
+  pickProgress?: AttachmentProgress | null;
 }
 
 const MAX_INPUT_HEIGHT = 120;
@@ -75,6 +80,7 @@ export function Composer({
   panelHeight,
   attachments,
   onRemoveAttachment,
+  pickProgress,
 }: ComposerProps) {
   const theme = useTheme();
   const minHeight = theme.control.minTouchTarget;
@@ -163,7 +169,7 @@ export function Composer({
   }, [text, minHeight]);
 
   const togglePanel = (): void => {
-    if (sending) {
+    if (sending || pickProgress) {
       return;
     }
     if (!panelMounted) {
@@ -309,6 +315,32 @@ export function Composer({
           justifyContent: 'center',
           backgroundColor: theme.color.text.primary,
         },
+        pickProgressWrap: {
+          marginHorizontal: theme.spacing.md,
+          marginBottom: theme.spacing.sm,
+          gap: theme.spacing.xs,
+        },
+        pickProgressRow: {
+          flexDirection: 'row',
+          alignItems: 'center',
+          gap: theme.spacing.sm,
+        },
+        pickProgressText: {
+          ...theme.typography.caption,
+          color: theme.color.text.secondary,
+        },
+        // Determinate bar: halves share flexGrow in done:remaining
+        // proportion, avoiding measured-width math.
+        progressTrack: {
+          flexDirection: 'row',
+          height: 4,
+          borderRadius: theme.radius.pill,
+          backgroundColor: theme.color.surface.inset,
+          overflow: 'hidden',
+        },
+        progressFill: {
+          backgroundColor: theme.color.accent.primary,
+        },
       }),
     [theme, inputHeight, minHeight],
   );
@@ -341,6 +373,29 @@ export function Composer({
           ))}
         </View>
       ) : null}
+      {pickProgress ? (
+        <View style={styles.pickProgressWrap}>
+          <View style={styles.pickProgressRow}>
+            <ActivityIndicator
+              size="small"
+              color={theme.color.accent.primary}
+            />
+            <Text style={styles.pickProgressText}>
+              {`正在处理图片 ${pickProgress.done}/${pickProgress.total}…`}
+            </Text>
+          </View>
+          <View style={styles.progressTrack}>
+            <View
+              style={[styles.progressFill, { flex: pickProgress.done }]}
+            />
+            <View
+              style={{
+                flex: Math.max(0, pickProgress.total - pickProgress.done),
+              }}
+            />
+          </View>
+        </View>
+      ) : null}
       {panelMounted ? (
         <Animated.View style={[styles.panelWrap, panelAnimatedStyle]}>
           <AttachPanel
@@ -354,7 +409,7 @@ export function Composer({
       <View style={styles.container}>
         <IconButton
           accessibilityLabel="更多功能"
-          disabled={sending}
+          disabled={sending || !!pickProgress}
           onPress={togglePanel}
           icon={
             <AppIcon

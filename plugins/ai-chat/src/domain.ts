@@ -436,11 +436,14 @@ export type AttachmentDataUrlResolver = (
  * round. Per-image read failures degrade that image to the placeholder
  * instead of failing the whole send. Messages without images keep
  * plain-string content, preserving text-only gateway compatibility.
+ * `onImageProgress` fires after each image read attempt (success or
+ * failure) so the send UI can show preparation progress.
  */
 export async function buildHistoryWithAttachments(
   messages: readonly ChatStoredMessage[],
   systemPrompt?: string,
   resolveDataUrl?: AttachmentDataUrlResolver,
+  onImageProgress?: (done: number, total: number) => void,
 ): Promise<ChatMessageInput[]> {
   const selected = selectHistoryMessages(messages);
   let lastImageIndex = -1;
@@ -464,6 +467,7 @@ export async function buildHistoryWithAttachments(
     if (message.text) {
       parts.push({ type: 'text', text: message.text });
     }
+    let resolved = 0;
     for (const attachment of images) {
       try {
         const url = await resolveDataUrl(attachment);
@@ -471,6 +475,8 @@ export async function buildHistoryWithAttachments(
       } catch {
         // Deleted/unreadable file: placeholder below covers it.
       }
+      resolved += 1;
+      onImageProgress?.(resolved, images.length);
     }
     if (parts.some((part) => part.type === 'image_url')) {
       history.push({ role: message.role, content: parts });

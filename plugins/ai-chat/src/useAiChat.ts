@@ -27,8 +27,10 @@ import { runStreamWithAutoRetry } from './streamRetry';
 import { AiChatStorage } from './storage';
 import type {
   AiChatSettings,
+  AttachmentProgress,
   ChatSession,
   ChatStoredMessage,
+  ImageSendProgress,
   SelectionState,
 } from './types';
 
@@ -48,6 +50,14 @@ export interface UseAiChatResult {
   /** Unsent composer images (metadata refs), persisted like the draft. */
   draftAttachments: StoredAttachment[];
   sending: boolean;
+  /**
+   * Image-send progress for the in-flight reply: local preparation
+   * (per-image count), then the gateway upload until the first delta.
+   * Null for text-only sends and once generation starts.
+   */
+  sendProgress: ImageSendProgress | null;
+  /** Batch progress while picked images are compressed/stored into the draft. */
+  pickProgress: AttachmentProgress | null;
   notice: string | null;
   needsReselect: boolean;
   loadModels: (profileId: string) => Promise<ModelInfo[]>;
@@ -122,6 +132,12 @@ export function useAiChat(ctx: PluginContext | null): UseAiChatResult {
     StoredAttachment[]
   >([]);
   const [sending, setSending] = useState(false);
+  const [sendProgress, setSendProgress] = useState<ImageSendProgress | null>(
+    null,
+  );
+  const [pickProgress, setPickProgress] = useState<AttachmentProgress | null>(
+    null,
+  );
   const [notice, setNotice] = useState<string | null>(null);
   const [needsReselect, setNeedsReselect] = useState(false);
 
@@ -135,6 +151,8 @@ export function useAiChat(ctx: PluginContext | null): UseAiChatResult {
   const draftSaveRef = useRef<Promise<void>>(Promise.resolve());
   const draftAttachmentsRef = useRef<StoredAttachment[]>([]);
   const draftAttachmentsSaveRef = useRef<Promise<void>>(Promise.resolve());
+  // Synchronous re-entry guard for pickImages (state lags a render).
+  const pickingRef = useRef(false);
 
   const permissionDenied = ctx ? !ctx.hasPermission('ai.use') : false;
   const activeSession =
@@ -337,34 +355,42 @@ export function useAiChat(ctx: PluginContext | null): UseAiChatResult {
    * MAX_ATTACHMENTS_PER_MESSAGE and deduped by attachment id.
    */
   const pickImages = async (): Promise<void> => {
-    if (!ctx || !storage || sendingRef.current) {
+    if (!ctx || !storage || sendingRef.current || pickingRef.current) {
       return;
     }
+    pickingRef.current = true;
     try {
       const picked = await ctx.files.pickImages();
       if (picked.length === 0) {
         return;
       }
-      const prepared: StoredAttachment[] = [];
-      for (const file of picked) {
-        prepared.push(await ctx.files.prepareAttachment(file));
-      }
+      setPickProgress({ done: 0, total: picked.length });
       const merged = [...draftAttachmentsRef.current];
-      for (const attachment of prepared) {
+      let exceeded = false;
+      for (const [index, file] of picked.entries()) {
+        const attachment = await ctx.files.prepareAttachment(file);
         if (!merged.some((existing) => existing.id === attachment.id)) {
           merged.push(attachment);
         }
+        exceeded ||= merged.length > MAX_ATTACHMENTS_PER_MESSAGE;
+        // Publish each prepared image immediately: its thumbnail shows
+        // while the rest are still compressing/storing, and a failure
+        // mid-batch keeps the images already prepared.
+        persistDraftAttachments(
+          merged.slice(0, MAX_ATTACHMENTS_PER_MESSAGE),
+        );
+        setPickProgress({ done: index + 1, total: picked.length });
       }
-      if (merged.length > MAX_ATTACHMENTS_PER_MESSAGE) {
+      if (exceeded) {
         setNotice(
           `每条消息最多发送 ${MAX_ATTACHMENTS_PER_MESSAGE} 张图片`,
         );
       }
-      persistDraftAttachments(
-        merged.slice(0, MAX_ATTACHMENTS_PER_MESSAGE),
-      );
     } catch (error) {
       setNotice(normalizeErrorMessage(error));
+    } finally {
+      pickingRef.current = false;
+      setPickProgress(null);
     }
   };
 
@@ -486,6 +512,7 @@ export function useAiChat(ctx: PluginContext | null): UseAiChatResult {
     initial: ChatStoredMessage[],
     assistantId: string,
     history: ChatMessageInput[],
+    imageTotal = 0,
   ): Promise<ChatStoredMessage[]> => {
     if (!ctx) {
       return initial;
@@ -506,6 +533,11 @@ export function useAiChat(ctx: PluginContext | null): UseAiChatResult {
     abortRef.current = controller;
     sendingRef.current = true;
     setSending(true);
+    // The request body (base64 images inline) is now uploading; the
+    // first streamed delta below clears this back to plain generation.
+    if (imageTotal > 0) {
+      setSendProgress({ phase: 'uploading', done: imageTotal, total: imageTotal });
+    }
     try {
       const outcome = await runStreamWithAutoRetry({
         streamChat: (callbacks) =>
@@ -520,9 +552,25 @@ export function useAiChat(ctx: PluginContext | null): UseAiChatResult {
             callbacks,
           ),
         signal: controller.signal,
-        onContent: (text) => apply({ text }),
-        onReasoning: (reasoning) => apply({ reasoning }),
-        onRetryScheduled: (retryCount) => apply({ retryCount }),
+        onContent: (text) => {
+          setSendProgress(null);
+          apply({ text });
+        },
+        onReasoning: (reasoning) => {
+          setSendProgress(null);
+          apply({ reasoning });
+        },
+        onRetryScheduled: (retryCount) => {
+          // A retry re-uploads the whole request body (images included).
+          if (imageTotal > 0) {
+            setSendProgress({
+              phase: 'uploading',
+              done: imageTotal,
+              total: imageTotal,
+            });
+          }
+          apply({ retryCount });
+        },
       });
       const retryCount =
         outcome.retryCount > 0 ? outcome.retryCount : undefined;
@@ -548,6 +596,7 @@ export function useAiChat(ctx: PluginContext | null): UseAiChatResult {
     } finally {
       sendingRef.current = false;
       setSending(false);
+      setSendProgress(null);
       if (abortRef.current === controller) {
         abortRef.current = null;
       }
@@ -722,16 +771,21 @@ export function useAiChat(ctx: PluginContext | null): UseAiChatResult {
     persistDraftText('');
     persistDraftAttachments([]);
 
+    if (images.length > 0) {
+      setSendProgress({ phase: 'preparing', done: 0, total: images.length });
+    }
     const history = await buildHistoryWithAttachments(
       working,
       settings.systemPrompt,
       (attachment) => files.readAsDataUrl(attachment),
+      (done, total) => setSendProgress({ phase: 'preparing', done, total }),
     );
     const final = await runStream(
       session,
       working,
       assistantMessage.id,
       history,
+      images.length,
     );
     await storage.saveMessages(session.id, final);
     if (isFirstExchange) {
@@ -785,16 +839,28 @@ export function useAiChat(ctx: PluginContext | null): UseAiChatResult {
     await storage.saveMessages(requestSession.id, reset);
 
     const { files } = ctx;
+    const retryImageTotal = (reset[userIndex]?.attachments ?? [])
+      .filter((attachment) => attachment.kind === 'image')
+      .slice(0, MAX_ATTACHMENTS_PER_MESSAGE).length;
+    if (retryImageTotal > 0) {
+      setSendProgress({
+        phase: 'preparing',
+        done: 0,
+        total: retryImageTotal,
+      });
+    }
     const history = await buildHistoryWithAttachments(
       reset.slice(0, userIndex + 1),
       settings.systemPrompt,
       (attachment) => files.readAsDataUrl(attachment),
+      (done, total) => setSendProgress({ phase: 'preparing', done, total }),
     );
     const final = await runStream(
       requestSession,
       reset,
       messageId,
       history,
+      retryImageTotal,
     );
     await storage.saveMessages(requestSession.id, final);
     if (userIndex === 0) {
@@ -833,6 +899,8 @@ export function useAiChat(ctx: PluginContext | null): UseAiChatResult {
     draftText,
     draftAttachments,
     sending,
+    sendProgress,
+    pickProgress,
     notice,
     needsReselect,
     loadModels,
