@@ -1,5 +1,7 @@
 # 家庭 AI 管家（Family AI Assistant）
 
+[![.github/workflows/android-release.yml](https://github.com/darkless456/family-ai-assistant/actions/workflows/android-release.yml/badge.svg)](https://github.com/darkless456/family-ai-assistant/actions/workflows/android-release.yml)
+
 面向家庭的 AI 管家宿主 App（Android 优先，React Native / Expo）：管家是主体，AI 聊天只是其中的一个插件能力，与提醒、购物等插件平级；用户自备 API Key（BYOK）连接 OpenAI 兼容网关。
 
 ## 开工前必读

@@ -13,6 +13,8 @@ dist/
 
 # Android signing keys — never commit.
 # Only the pre-committed debug.keystore (apps/mobile/android/app/) is tracked.
+/github-secrets.txt
 *.keystore
 *.jks
 !debug.keystore
+github-secrets
