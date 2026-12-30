@@ -210,7 +210,10 @@ export function Composer({
           gap: theme.spacing.sm,
           marginHorizontal: theme.spacing.md,
           marginBottom: theme.spacing.sm,
-          paddingLeft: theme.spacing.sm,
+          // Symmetric xs inset: each 44dp action sits 4dp from the
+          // pill edge (the `+` glyph reads inset further only
+          // because it is centered in its touch box).
+          paddingLeft: theme.spacing.xs,
           paddingRight: theme.spacing.xs,
           paddingVertical: theme.spacing.xs,
           backgroundColor: theme.color.surface.primary,
@@ -233,6 +236,27 @@ export function Composer({
           maxHeight: MAX_INPUT_HEIGHT,
           backgroundColor: theme.color.surface.primary,
           borderWidth: 0,
+          // No horizontal padding: TextField's standalone md inset
+          // would duplicate the pill's own padding + side actions +
+          // gap, wasting 16dp on each side of the text.
+          paddingHorizontal: 0,
+          // Vertically center single-line text in the min-height box.
+          // TextField's multiline defaults (top-aligned, 8dp vertical
+          // padding) left the 24dp line box off-center in the 44dp
+          // box, and Android's default font padding pushed CJK
+          // glyphs further down in the emulator. Symmetric padding
+          // makes the line box fill the single-line height exactly
+          // (44 = 24 + 2*10), centering it regardless of gravity
+          // support; includeFontPadding:false (Android-only, ignored
+          // on iOS) drops the extra font-metrics padding. Center
+          // gravity for one line, top-aligned once wrapped.
+          paddingVertical: Math.max(
+            0,
+            (minHeight - theme.typography.body.lineHeight) / 2,
+          ),
+          includeFontPadding: false,
+          textAlignVertical:
+            inputHeight <= minHeight + 2 ? 'center' : 'top',
         },
         // Circular arrow send, always mounted opposite the `+`
         // action; greyed (sendButtonDisabled) while not sendable.

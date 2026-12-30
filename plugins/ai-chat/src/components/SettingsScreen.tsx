@@ -317,9 +317,11 @@ export function SettingsBody({ chat }: { chat: UseAiChatResult }) {
                 <Text style={styles.modelCountText}>
                   {models.length > 0 ? `共 ${models.length} 个模型` : ''}
                 </Text>
-                <Text style={styles.refreshingText}>刷新</Text>
+                {/* Inline row: plain glyph only. The `well` coin is
+                    for top-bar actions; at full 44dp fill it towers
+                    over this caption-height row. Touch target stays
+                    44dp inside IconButton regardless. */}
                 <IconButton
-                  variant="well"
                   icon={
                     <AppIcon
                       name="refresh-cw"
