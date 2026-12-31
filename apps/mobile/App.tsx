@@ -57,6 +57,12 @@ import {
   type HostTabId,
 } from './src/host/TabBar';
 import { getHost, type HostBootstrap } from './src/host/bootstrap';
+import {
+  TAB_SLIDE_DISTANCE,
+  tabDirection,
+  tabPageUsesHardwareTexture,
+  type TabTransition,
+} from './src/host/tab-transition';
 
 /** The plugin mounted as the raised center tab (AI chat). */
 const CHAT_PLUGIN_ID = 'ai-chat';
@@ -73,17 +79,6 @@ const SWIPE_BACK_CLOSE_FRACTION = 0.35;
 const SWIPE_BACK_VELOCITY = 500;
 /** Leading-edge strip that captures the interactive swipe-back. */
 const SWIPE_BACK_EDGE_WIDTH = 20;
-
-/** Left-to-right tab order, used to pick the crossfade direction. */
-const TAB_ORDER: readonly HostTabId[] = ['family', 'chat', 'me'];
-const tabIndexOf = (tab: HostTabId) => TAB_ORDER.indexOf(tab);
-
-interface TabTransition {
-  from: HostTabId;
-  to: HostTabId;
-  /** +1 moving right (family -> chat -> me), -1 moving left. */
-  direction: 1 | -1;
-}
 
 interface TabPageViewProps {
   tab: HostTabId;
@@ -123,7 +118,10 @@ function TabPageView({
           {
             translateX: reduceMotion
               ? 0
-              : interpolate(progress.value, [0, 1], [transition.direction * 12, 0]),
+              : interpolate(progress.value, [0, 1], [
+                  transition.direction * TAB_SLIDE_DISTANCE,
+                  0,
+                ]),
           },
         ],
       };
@@ -136,7 +134,10 @@ function TabPageView({
           {
             translateX: reduceMotion
               ? 0
-              : interpolate(progress.value, [0, 1], [0, -transition.direction * 12]),
+              : interpolate(progress.value, [0, 1], [
+                  0,
+                  -transition.direction * TAB_SLIDE_DISTANCE,
+                ]),
           },
         ],
       };
@@ -150,6 +151,10 @@ function TabPageView({
       pointerEvents={isActive ? 'auto' : 'none'}
       accessibilityElementsHidden={!isActive}
       importantForAccessibility={isActive ? 'auto' : 'no-hide-descendants'}
+      // Hardware texture exactly during the opacity crossfade, so
+      // descendant elevation shadows stay soft instead of
+      // solidifying into grey rects (see tab-transition.ts).
+      renderToHardwareTextureAndroid={tabPageUsesHardwareTexture(transition)}
     >
       {children}
     </Animated.View>
@@ -352,6 +357,15 @@ function HostShell() {
   const secondaryProgress = useSharedValue(0);
   const secondaryClosingRef = useRef(false);
   const swipeDragBase = useSharedValue(1);
+  // Latest mounted-tab set, readable from the stable changeTab
+  // callback to tell a first-visit tab (still mounting) apart from a
+  // kept-alive one when deciding whether to defer the animation start.
+  const mountedTabsRef = useRef(mountedTabs);
+  // Sequence guards for double-rAF-deferred animation starts: a newer
+  // navigation (or a close/grab) invalidates a pending start so it
+  // cannot resurrect a superseded transition.
+  const tabTransitionSeqRef = useRef(0);
+  const secondaryOpenSeqRef = useRef(0);
   // Landing tab is chat, where the bar is hidden, so it starts at 0.
   const tabBarProgress = useSharedValue(0);
 
@@ -379,6 +393,22 @@ function HostShell() {
       cancelled = true;
     };
   }, []);
+
+  useEffect(() => {
+    mountedTabsRef.current = mountedTabs;
+  }, [mountedTabs]);
+
+  // Pre-mount the lazily-mounted "me" tab once the host is ready and
+  // the first frames have landed, so a first tap on it animates over
+  // an already-committed page instead of racing its first render
+  // (which on device swallowed most of the crossfade).
+  useEffect(() => {
+    if (!host) return;
+    const timer = setTimeout(() => {
+      setMountedTabs((prev) => (prev.me ? prev : { ...prev, me: true }));
+    }, 400);
+    return () => clearTimeout(timer);
+  }, [host]);
 
   // The tab bar hides while the keyboard is up so it never squeezes
   // the chat composer (Android resize) or floats over the keyboard.
@@ -444,29 +474,43 @@ function HostShell() {
   const changeTab = useCallback(
     (tab: HostTabId) => {
       if (tab === activeTab) return;
-      const direction: 1 | -1 =
-        tabIndexOf(tab) > tabIndexOf(activeTab) ? 1 : -1;
+      const direction = tabDirection(activeTab, tab);
       cancelAnimation(tabProgress);
+      // Reset to the transition start synchronously so the incoming
+      // page cannot flash at full opacity before the animation runs.
       tabProgress.value = 0;
       setTabTransition({ from: activeTab, to: tab, direction });
       setActiveTab(tab);
+      const needsMount = !mountedTabsRef.current[tab];
       setMountedTabs((prev) =>
         prev[tab] ? prev : { ...prev, [tab]: true },
       );
-      tabProgress.value = withTiming(
-        1,
-        {
-          duration: reduceMotion
-            ? theme.motion.duration.quick
-            : theme.motion.duration.base,
-          easing: ReanimatedEasing.bezier(...theme.motion.easing.out),
-        },
-        (finished) => {
-          if (finished) {
-            runOnJS(settleTabTransition)(tab);
-          }
-        },
-      );
+      const seq = ++tabTransitionSeqRef.current;
+      const startAnimation = () => {
+        if (tabTransitionSeqRef.current !== seq) return;
+        tabProgress.value = withTiming(
+          1,
+          {
+            duration: reduceMotion
+              ? theme.motion.duration.quick
+              : theme.motion.duration.tab,
+            easing: ReanimatedEasing.bezier(...theme.motion.easing.standard),
+          },
+          (finished) => {
+            if (finished) {
+              runOnJS(settleTabTransition)(tab);
+            }
+          },
+        );
+      };
+      // A first-visit tab mounts in this same commit; starting the
+      // timing immediately would burn most of the crossfade before
+      // its first frame lands. Two frames lets the mount commit.
+      if (needsMount) {
+        requestAnimationFrame(() => requestAnimationFrame(startAnimation));
+      } else {
+        startAnimation();
+      }
     },
     [activeTab, reduceMotion, theme, tabProgress, settleTabTransition],
   );
@@ -489,12 +533,23 @@ function HostShell() {
     secondaryClosingRef.current = false;
     secondaryProgress.value = 0;
     setSecondary(page);
-    secondaryProgress.value = withTiming(1, {
-      duration: reduceMotion
-        ? theme.motion.duration.quick
-        : theme.motion.duration.page,
-      easing: ReanimatedEasing.bezier(...theme.motion.easing.standard),
-    });
+    const seq = ++secondaryOpenSeqRef.current;
+    // The pushed page mounts in this same commit (heavy pages like
+    // the gallery take a few frames); defer the slide by two frames
+    // so its first frames are not burned before it first paints. A
+    // close or a swipe grab before then bumps the sequence and
+    // cancels this pending start.
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        if (secondaryOpenSeqRef.current !== seq) return;
+        secondaryProgress.value = withTiming(1, {
+          duration: reduceMotion
+            ? theme.motion.duration.quick
+            : theme.motion.duration.page,
+          easing: ReanimatedEasing.bezier(...theme.motion.easing.standard),
+        });
+      }),
+    );
   };
 
   const finishCloseSecondary = useCallback(() => {
@@ -505,6 +560,8 @@ function HostShell() {
   const closeSecondary = useCallback(() => {
     if (!secondary || secondaryClosingRef.current) return;
     secondaryClosingRef.current = true;
+    // Invalidate a still-pending deferred open start (rapid back).
+    secondaryOpenSeqRef.current += 1;
     secondaryProgress.value = withTiming(
       0,
       {
@@ -531,6 +588,8 @@ function HostShell() {
   // open page re-arms the normal close paths.
   const resetSecondaryClosing = useCallback(() => {
     secondaryClosingRef.current = false;
+    // A swipe grab also cancels a pending deferred open start.
+    secondaryOpenSeqRef.current += 1;
   }, []);
 
   // Interactive swipe-back: a rightward drag from the pushed page's
@@ -820,7 +879,14 @@ function HostShell() {
 
       {/* Pushed page layer, above both the tab pages and the bar. */}
       {secondaryContent ? (
-        <Animated.View style={[styles.secondaryLayer, secondaryAnimatedStyle]}>
+        <Animated.View
+          style={[styles.secondaryLayer, secondaryAnimatedStyle]}
+          // Reduced-motion pushes fade the layer (opacity-driven), so
+          // descendant elevation shadows need the hardware-texture
+          // treatment there too; the normal slide keeps opacity 1.
+          // See docs/2027-01-01-android-elevation-shadow-grey-rect.md.
+          renderToHardwareTextureAndroid={reduceMotion}
+        >
           {secondaryContent}
           {/* Transparent leading-edge strip capturing swipe-back;
               sits above the page content, and its activation offset

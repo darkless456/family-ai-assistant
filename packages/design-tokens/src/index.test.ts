@@ -195,7 +195,9 @@ describe('token scales', () => {
     expect(d.press).toBeLessThan(d.menu);
     expect(d.menu).toBeLessThan(d.quick);
     expect(d.quick).toBeLessThan(d.base);
-    expect(d.base).toBeLessThan(d.page);
+    expect(d.base).toBeLessThan(d.tab);
+    expect(d.tab).toBeLessThan(d.sheet);
+    expect(d.sheet).toBeLessThan(d.page);
     expect(motion.pressScale).toBeGreaterThan(0);
     expect(motion.pressScale).toBeLessThan(1);
 
@@ -279,6 +281,18 @@ describe('token scales', () => {
     );
     expect(lightTheme.color.surface.primary).toBe(lightTheme.color.page);
     expect(darkTheme.color.surface.primary).not.toBe(darkTheme.color.page);
+  });
+
+  it('pins motion duration tokens', () => {
+    expect(motion.duration).toEqual({
+      press: 100,
+      menu: 120,
+      quick: 160,
+      base: 240,
+      tab: 260,
+      sheet: 300,
+      page: 320,
+    });
   });
 
   it('pins focusRing, fontFamily stacks and easing curves', () => {

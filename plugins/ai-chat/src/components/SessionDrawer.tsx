@@ -164,8 +164,8 @@ export function SessionDrawer({
       cancelAnimation(progress);
       progress.value = 0;
       progress.value = withTiming(1, {
-        duration: theme.motion.duration.base,
-        easing: Easing.bezier(...theme.motion.easing.out),
+        duration: theme.motion.duration.page,
+        easing: Easing.bezier(...theme.motion.easing.standard),
       });
     } else if (mountedRef.current) {
       progress.value = withTiming(

@@ -240,7 +240,15 @@ export type ControlTokens = typeof control;
 export const focusRing = { width: 2, offset: 2 } as const;
 
 export const motion = {
-  duration: { press: 100, menu: 120, quick: 160, base: 240, page: 320 },
+  duration: {
+    press: 100,
+    menu: 120,
+    quick: 160,
+    base: 240,
+    tab: 260,
+    sheet: 300,
+    page: 320,
+  },
   easing: {
     standard: [0.2, 0, 0, 1],
     out: [0.16, 1, 0.3, 1],

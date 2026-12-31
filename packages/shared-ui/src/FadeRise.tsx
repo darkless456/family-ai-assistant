@@ -1,14 +1,28 @@
-import { useEffect, useRef, type ReactNode } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import type { StyleProp, ViewStyle } from 'react-native';
 import Animated, {
   Easing,
   interpolate,
+  runOnJS,
   useAnimatedStyle,
   useSharedValue,
   withDelay,
   withTiming,
 } from 'react-native-reanimated';
 
+import {
+  INITIAL_FADE_RISE_ENTRANCE_STATE,
+  beginFadeRiseEntrance,
+  fadeRiseUsesHardwareTexture,
+  finishFadeRiseEntrance,
+  type FadeRiseEntranceState,
+} from './fade-rise';
 import { useReduceMotion } from './motion';
 import { useTheme } from './theme';
 
@@ -39,22 +53,50 @@ export function FadeRise({
   const theme = useTheme();
   const reduceMotion = useReduceMotion();
   const progress = useSharedValue(0);
-  const playedRef = useRef(false);
+  // Entrance/played + texture state machine lives in fade-rise.ts
+  // (pure, unit-tested). The texture is on exactly while the
+  // entrance runs, so descendant elevation shadows stay soft
+  // instead of solidifying into grey rects during the fade
+  // (docs/2027-01-01-android-elevation-shadow.md).
+  const entranceRef = useRef<FadeRiseEntranceState>(
+    INITIAL_FADE_RISE_ENTRANCE_STATE,
+  );
+  const [animating, setAnimating] = useState(false);
+
+  // Runs on the JS thread via runOnJS below: the pure fade-rise
+  // helpers are remote functions as far as the UI runtime is
+  // concerned and must never be called synchronously from the
+  // withTiming callback (Worklets throws on that).
+  const finishEntrance = useCallback(() => {
+    const done = finishFadeRiseEntrance(entranceRef.current);
+    entranceRef.current = done;
+    setAnimating(fadeRiseUsesHardwareTexture(done));
+  }, []);
 
   useEffect(() => {
-    if (!active || playedRef.current) return;
-    playedRef.current = true;
+    const next = beginFadeRiseEntrance(entranceRef.current, active);
+    if (next === entranceRef.current) return;
+    entranceRef.current = next;
+    setAnimating(fadeRiseUsesHardwareTexture(next));
     progress.value = 0;
     progress.value = withDelay(
       reduceMotion ? 0 : index * 40,
-      withTiming(1, {
-        duration: reduceMotion
-          ? theme.motion.duration.quick
-          : theme.motion.duration.base,
-        easing: Easing.bezier(...theme.motion.easing.out),
-      }),
+      withTiming(
+        1,
+        {
+          duration: reduceMotion
+            ? theme.motion.duration.quick
+            : theme.motion.duration.base,
+          easing: Easing.bezier(...theme.motion.easing.out),
+        },
+        (finished) => {
+          if (finished) {
+            runOnJS(finishEntrance)();
+          }
+        },
+      ),
     );
-  }, [active, index, progress, reduceMotion, theme]);
+  }, [active, finishEntrance, index, progress, reduceMotion, theme]);
 
   const animatedStyle = useAnimatedStyle(
     () => ({
@@ -71,6 +113,11 @@ export function FadeRise({
   );
 
   return (
-    <Animated.View style={[style, animatedStyle]}>{children}</Animated.View>
+    <Animated.View
+      style={[style, animatedStyle]}
+      renderToHardwareTextureAndroid={animating}
+    >
+      {children}
+    </Animated.View>
   );
 }

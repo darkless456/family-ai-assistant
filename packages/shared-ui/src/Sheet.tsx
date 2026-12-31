@@ -1,8 +1,24 @@
-import { useCallback, useEffect, useMemo, useRef, type ReactNode } from 'react';
-import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
+import {
+  Modal,
+  StyleSheet,
+  Text,
+  View,
+  useWindowDimensions,
+  type LayoutChangeEvent,
+} from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
+  Easing,
   cancelAnimation,
+  interpolate,
   runOnJS,
   useAnimatedStyle,
   useSharedValue,
@@ -11,7 +27,9 @@ import Animated, {
 } from 'react-native-reanimated';
 
 import { Button } from './Button';
+import { AnimatedPressable } from './motion';
 import { useSafeInsets } from './Screen';
+import { resolveSheetHeight } from './sheet-transition';
 import { useTheme } from './theme';
 
 export interface SheetProps {
@@ -32,6 +50,12 @@ const DISMISS_VELOCITY = 500;
  * Bottom-sheet shell: scrim tap-to-close, drag handle, sheet radius/surface.
  * Dragging the handle down past the threshold dismisses (spring-back otherwise).
  * Callers own scrolling content.
+ *
+ * Entrance/exit are drawn here (the Modal itself never animates) so
+ * the durations are predictable on every Android version instead of
+ * depending on the native Modal slide, whose exit finished almost
+ * instantly on device. One shared translateY drives entrance,
+ * drag-to-dismiss and exit; the scrim opacity follows it.
  */
 export function Sheet({
   visible,
@@ -44,21 +68,68 @@ export function Sheet({
   // Bottom sheets anchor to the screen edge, outside any Screen, so
   // they must clear the home indicator / gesture bar themselves.
   const insets = useSafeInsets();
+  const { height: windowHeight } = useWindowDimensions();
   const translateY = useSharedValue(0);
+  const dragBase = useSharedValue(0);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
 
-  useEffect(() => {
-    if (visible) {
-      // Assignment cancels any in-flight animation and snaps back.
-      translateY.value = 0;
-    }
-  }, [visible, translateY]);
+  // Delayed unmount: the exit animation runs while still mounted,
+  // then the Modal unmounts (mirrors SessionDrawer).
+  const [mounted, setMounted] = useState(false);
+  const mountedRef = useRef(false);
+  // Travel distance for slide-in/out: the measured sheet height once
+  // laid out, the window height before that (fully off-screen).
+  const [sheetHeight, setSheetHeight] = useState(windowHeight);
+  const sheetHeightRef = useRef(windowHeight);
+
+  const finishExit = useCallback(() => {
+    mountedRef.current = false;
+    setMounted(false);
+  }, []);
 
   const finishDragClose = useCallback(() => {
     onCloseRef.current();
-    translateY.value = 0;
-  }, [translateY]);
+    mountedRef.current = false;
+    setMounted(false);
+  }, []);
+
+  useEffect(() => {
+    if (visible) {
+      mountedRef.current = true;
+      setMounted(true);
+      cancelAnimation(translateY);
+      translateY.value = resolveSheetHeight(
+        sheetHeightRef.current,
+        windowHeight,
+      );
+      translateY.value = withTiming(0, {
+        duration: theme.motion.duration.sheet,
+        easing: Easing.bezier(...theme.motion.easing.standard),
+      });
+    } else if (mountedRef.current) {
+      translateY.value = withTiming(
+        resolveSheetHeight(sheetHeightRef.current, windowHeight),
+        {
+          duration: theme.motion.duration.quick,
+          easing: Easing.bezier(...theme.motion.easing.in),
+        },
+        (finished) => {
+          if (finished) {
+            runOnJS(finishExit)();
+          }
+        },
+      );
+    }
+  }, [visible, theme, translateY, windowHeight, finishExit]);
+
+  const handleSheetLayout = useCallback((event: LayoutChangeEvent) => {
+    const height = event.nativeEvent.layout.height;
+    if (height > 0) {
+      sheetHeightRef.current = height;
+      setSheetHeight(height);
+    }
+  }, []);
 
   // Handle drag: the sheet follows the finger on the UI thread;
   // releasing past the distance/fling threshold dismisses through the
@@ -68,9 +139,13 @@ export function Sheet({
       Gesture.Pan()
         .onBegin(() => {
           cancelAnimation(translateY);
+          dragBase.value = translateY.value;
         })
         .onUpdate((event) => {
-          translateY.value = Math.max(event.translationY, 0);
+          translateY.value = Math.max(
+            0,
+            dragBase.value + event.translationY,
+          );
         })
         .onEnd((event) => {
           if (
@@ -78,8 +153,11 @@ export function Sheet({
             (event.translationY > 24 && event.velocityY > DISMISS_VELOCITY)
           ) {
             translateY.value = withTiming(
-              600,
-              { duration: theme.motion.duration.quick },
+              resolveSheetHeight(sheetHeightRef.current, windowHeight),
+              {
+                duration: theme.motion.duration.quick,
+                easing: Easing.bezier(...theme.motion.easing.in),
+              },
               (finished) => {
                 if (finished) {
                   runOnJS(finishDragClose)();
@@ -90,12 +168,21 @@ export function Sheet({
             translateY.value = withSpring(0, { damping: 20, stiffness: 200 });
           }
         }),
-    [theme, translateY, finishDragClose],
+    [theme, translateY, dragBase, windowHeight, finishDragClose],
   );
 
-  const animatedStyle = useAnimatedStyle(() => ({
-    transform: [{ translateY: translateY.value }],
-  }));
+  const animatedStyle = useAnimatedStyle(
+    () => ({
+      transform: [{ translateY: translateY.value }],
+    }),
+    [translateY],
+  );
+  const scrimAnimatedStyle = useAnimatedStyle(
+    () => ({
+      opacity: interpolate(translateY.value, [0, sheetHeight], [0.35, 0]),
+    }),
+    [translateY, sheetHeight],
+  );
 
   const styles = useMemo(
     () =>
@@ -108,7 +195,7 @@ export function Sheet({
           right: 0,
           bottom: 0,
           backgroundColor: theme.color.text.primary,
-          opacity: 0.35,
+          // Opacity comes from the animated scrim style (follows the sheet).
         },
         sheet: {
           maxHeight: '88%',
@@ -145,19 +232,22 @@ export function Sheet({
 
   return (
     <Modal
-      visible={visible}
+      visible={mounted}
       transparent
-      animationType="slide"
+      animationType="none"
       onRequestClose={onClose}
     >
       <View style={styles.container}>
-        <Pressable
+        <AnimatedPressable
           accessibilityRole="button"
           accessibilityLabel="关闭"
           onPress={onClose}
-          style={styles.scrim}
+          style={[styles.scrim, scrimAnimatedStyle]}
         />
-        <Animated.View style={[styles.sheet, animatedStyle]}>
+        <Animated.View
+          style={[styles.sheet, animatedStyle]}
+          onLayout={handleSheetLayout}
+        >
           <GestureDetector gesture={panGesture}>
             <View style={styles.handleArea}>
               <View style={styles.handle} />

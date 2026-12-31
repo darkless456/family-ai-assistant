@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
@@ -8,6 +8,14 @@ import {
   Text,
   View,
 } from 'react-native';
+import Animated, {
+  Easing,
+  cancelAnimation,
+  runOnJS,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated';
 
 import { AppIcon, useTheme } from '@family-ai/shared-ui';
 
@@ -66,6 +74,44 @@ export function MessageBubble({
     message.status === 'streaming',
   );
   const [previewUri, setPreviewUri] = useState<string | null>(null);
+  // Delayed unmount for the preview fade-out: the native Modal fade
+  // finished in ~100ms and read as an instant pop on device.
+  const [previewMounted, setPreviewMounted] = useState(false);
+  const previewMountedRef = useRef(false);
+  const previewOpacity = useSharedValue(0);
+  const finishPreviewExit = useCallback(() => {
+    previewMountedRef.current = false;
+    setPreviewMounted(false);
+  }, []);
+  useEffect(() => {
+    if (previewUri !== null) {
+      previewMountedRef.current = true;
+      setPreviewMounted(true);
+      cancelAnimation(previewOpacity);
+      previewOpacity.value = 0;
+      previewOpacity.value = withTiming(1, {
+        duration: theme.motion.duration.base,
+        easing: Easing.bezier(...theme.motion.easing.standard),
+      });
+    } else if (previewMountedRef.current) {
+      previewOpacity.value = withTiming(
+        0,
+        {
+          duration: theme.motion.duration.quick,
+          easing: Easing.bezier(...theme.motion.easing.in),
+        },
+        (finished) => {
+          if (finished) {
+            runOnJS(finishPreviewExit)();
+          }
+        },
+      );
+    }
+  }, [previewUri, theme, previewOpacity, finishPreviewExit]);
+  const previewAnimatedStyle = useAnimatedStyle(
+    () => ({ opacity: previewOpacity.value }),
+    [previewOpacity],
+  );
   const images = messageImages(message);
   // Single image at natural aspect (clamped); several as a thumb grid.
   const singleImage = images.length === 1 ? images[0] : undefined;
@@ -160,6 +206,10 @@ export function MessageBubble({
       backgroundColor: theme.color.surface.inset,
     },
     previewOverlay: {
+      flex: 1,
+      justifyContent: 'center',
+    },
+    previewFade: {
       flex: 1,
       justifyContent: 'center',
     },
@@ -444,9 +494,9 @@ export function MessageBubble({
       </View>
 
       <Modal
-        visible={previewUri !== null}
+        visible={previewMounted}
         transparent
-        animationType="fade"
+        animationType="none"
         onRequestClose={() => setPreviewUri(null)}
       >
         <Pressable
@@ -455,15 +505,17 @@ export function MessageBubble({
           onPress={() => setPreviewUri(null)}
           style={styles.previewOverlay}
         >
-          <View style={styles.previewScrim} />
-          {previewUri ? (
-            <Image
-              source={{ uri: previewUri }}
-              style={styles.previewImage}
-              resizeMode="contain"
-              accessibilityLabel="图片预览"
-            />
-          ) : null}
+          <Animated.View style={[styles.previewFade, previewAnimatedStyle]}>
+            <View style={styles.previewScrim} />
+            {previewUri ? (
+              <Image
+                source={{ uri: previewUri }}
+                style={styles.previewImage}
+                resizeMode="contain"
+                accessibilityLabel="图片预览"
+              />
+            ) : null}
+          </Animated.View>
         </Pressable>
       </Modal>
     </View>
