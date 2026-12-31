@@ -49,14 +49,14 @@ jobs:
 
       # Versions must match apps/mobile/android (Expo defaults: compileSdk 37,
       # build-tools 37.0.0, NDK 27.1.12297006).
+      # NB: packages must be on ONE space-separated line — setup-android@v3
+      # splits the input on ' ' only (not newlines), so a YAML block scalar
+      # (|) passes one bogus "platform-tools\nplatforms;..." package name to
+      # sdkmanager, which fails with "Failed to find package 'platform-tools...".
       - name: "[6] Setup Android SDK (API 37 / build-tools 37 / NDK 27)"
         uses: android-actions/setup-android@v3
         with:
-          packages: |
-            platform-tools
-            platforms;android-37.0
-            build-tools;37.0.0
-            ndk;27.1.12297006
+          packages: platform-tools platforms;android-37.0 build-tools;37.0.0 ndk;27.1.12297006
 
       - name: "[7] Install JS dependencies"
         run: |
