@@ -57,6 +57,8 @@ import {
   type HostTabId,
 } from './src/host/TabBar';
 import { getHost, type HostBootstrap } from './src/host/bootstrap';
+import { UpdateSheet } from './src/host/UpdateSheet';
+import { useAppUpdate } from './src/host/useAppUpdate';
 import {
   TAB_SLIDE_DISTANCE,
   tabDirection,
@@ -332,6 +334,7 @@ function HostShell() {
   const [host, setHost] = useState<HostBootstrap | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [gatewayCount, setGatewayCount] = useState<number | null>(null);
+  const appUpdate = useAppUpdate();
   // Chat is the landing tab: mount it up front so cold start goes
   // straight to the last session (the plugin restores its most
   // recently used session from storage) instead of the dashboard.
@@ -855,6 +858,8 @@ function HostShell() {
                     openSecondary({ kind: 'pluginSettings', pluginId })
                   }
                   onOpenGallery={() => openSecondary({ kind: 'gallery' })}
+                  updateVersionLabel={appUpdate.currentVersionLabel}
+                  onCheckForUpdate={appUpdate.checkNow}
                   isActive={activeTab === 'me'}
                 />
               ) : (
@@ -900,6 +905,12 @@ function HostShell() {
           </GestureDetector>
         </Animated.View>
       ) : null}
+
+      <UpdateSheet
+        decision={appUpdate.decision}
+        onDismiss={appUpdate.dismiss}
+        onClose={appUpdate.close}
+      />
     </View>
   );
 }

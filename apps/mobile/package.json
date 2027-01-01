@@ -29,6 +29,7 @@
     "@family-ai/plugin-sdk": "workspace:*",
     "@family-ai/shared-ui": "workspace:*",
     "expo": "~58.1.5",
+    "expo-application": "~58.1.2",
     "expo-crypto": "~58.0.9",
     "expo-dev-client": "~58.0.23",
     "expo-document-picker": "~58.0.5",

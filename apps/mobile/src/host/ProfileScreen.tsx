@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import {
@@ -16,6 +16,7 @@ import {
 } from '@family-ai/shared-ui';
 
 import type { HostBootstrap } from './bootstrap';
+import type { UpdateCheckStatus } from './useAppUpdate';
 
 /** Chat plugin whose settings page now hosts the gateway defaults UI. */
 const CHAT_PLUGIN_ID = 'ai-chat';
@@ -27,6 +28,10 @@ export interface ProfileScreenProps {
   bottomContentInset: number;
   onOpenPluginSettings: (pluginId: string) => void;
   onOpenGallery: () => void;
+  /** Installed version label for 关于, e.g. `v0.1.3 · 42`. */
+  updateVersionLabel?: string;
+  /** Manual update check; the host shell opens the update sheet. */
+  onCheckForUpdate?: () => Promise<UpdateCheckStatus>;
   /**
    * Whether the host shell currently shows this tab; the entrance
    * plays on first activation only. Defaults true.
@@ -47,6 +52,8 @@ export function ProfileScreen({
   bottomContentInset,
   onOpenPluginSettings,
   onOpenGallery,
+  updateVersionLabel,
+  onCheckForUpdate,
   isActive = true,
 }: ProfileScreenProps) {
   const theme = useTheme();
@@ -107,6 +114,35 @@ export function ProfileScreen({
       : gatewayCount > 0
         ? `已配置 ${gatewayCount} 个 AI 网关`
         : '尚未配置 AI 网关';
+
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [updateResult, setUpdateResult] =
+    useState<UpdateCheckStatus | null>(null);
+
+  const handleCheckForUpdate = async () => {
+    if (!onCheckForUpdate || checkingUpdate) {
+      return;
+    }
+    setCheckingUpdate(true);
+    setUpdateResult(null);
+    try {
+      setUpdateResult(await onCheckForUpdate());
+    } catch {
+      setUpdateResult('error');
+    } finally {
+      setCheckingUpdate(false);
+    }
+  };
+
+  const updateSubtitle = checkingUpdate
+    ? '正在检查更新…'
+    : updateResult === 'latest'
+      ? '已是最新版本'
+      : updateResult === 'error'
+        ? '检查失败，请检查网络后重试'
+        : updateResult === 'available' || updateResult === 'forced'
+          ? '发现新版本'
+          : (updateVersionLabel ?? '');
 
   const pluginWell = (manifestIcon: string | undefined) => {
     const iconName: AppIconName =
@@ -216,8 +252,31 @@ export function ProfileScreen({
         </Section>
         </FadeRise>
 
-        {__DEV__ ? (
+        {onCheckForUpdate ? (
           <FadeRise active={isActive} index={3}>
+          <Section card title="关于">
+            <View style={styles.rows}>
+              <ListRow
+                title="当前版本"
+                subtitle={updateSubtitle}
+                leading={neutralWell('sparkles')}
+                accessibilityLabel={`当前版本 ${updateSubtitle}`}
+              />
+              <ListRow
+                title="检查更新"
+                subtitle={checkingUpdate ? '正在检查更新…' : undefined}
+                leading={neutralWell('refresh-cw')}
+                disabled={checkingUpdate}
+                onPress={() => void handleCheckForUpdate()}
+                accessibilityLabel="检查更新"
+              />
+            </View>
+          </Section>
+          </FadeRise>
+        ) : null}
+
+        {__DEV__ ? (
+          <FadeRise active={isActive} index={4}>
           <Section card title="开发">
             <ListRow
               title="组件展厅（开发）"

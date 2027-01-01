@@ -218,21 +218,67 @@ jobs:
           } >> "$GITHUB_OUTPUT"
           echo "✅ [12] Verify & stage APK — done in $(( $(date +%s) - START_TS ))s"
 
-      - name: "[13] Upload workflow artifact"
+      - name: "[13] Generate version.json"
+        env:
+          VERSION_CODE: ${{ steps.version.outputs.version_code }}
+          VERSION_NAME: ${{ steps.version.outputs.version_name }}
+          ASSET_NAME: ${{ steps.version.outputs.asset_name }}
+          SHA256: ${{ steps.verify.outputs.sha256 }}
+          SIZE_BYTES: ${{ steps.verify.outputs.size_bytes }}
+          REF_NAME: ${{ github.ref_name }}
+          REPOSITORY: ${{ github.repository }}
+          # Builds below this versionCode are forced to upgrade.
+          # Raise this value in a later release to force upgrades.
+          MIN_VERSION_CODE: "1"
+        run: |
+          echo "▶ [13] Generate version.json — started $(date -u +%H:%M:%SZ)"
+          START_TS=$(date +%s)
+          python3 - <<'PY'
+          import json
+          import os
+
+          manifest = {
+              "versionCode": int(os.environ["VERSION_CODE"]),
+              "versionName": os.environ["VERSION_NAME"],
+              "path": "{}/{}/releases/download/{}/{}".format(
+                  os.environ["REPOSITORY"].split("/")[0],
+                  os.environ["REPOSITORY"].split("/")[1],
+                  os.environ["REF_NAME"],
+                  os.environ["ASSET_NAME"],
+              ),
+              "sha256": os.environ["SHA256"].lower(),
+              "sizeBytes": int(os.environ["SIZE_BYTES"]),
+              "minVersionCode": int(os.environ.get("MIN_VERSION_CODE") or 1),
+              "changelog": "",
+          }
+          out = os.path.join(os.environ["RUNNER_TEMP"], "version.json")
+          with open(out, "w", encoding="utf-8") as fh:
+              json.dump(manifest, fh, ensure_ascii=False, indent=2)
+              fh.write("\n")
+          print("    wrote", out)
+          PY
+          cat "$RUNNER_TEMP/version.json"
+          echo "✅ [13] Generate version.json — done in $(( $(date +%s) - START_TS ))s"
+
+      - name: "[14] Upload workflow artifact"
         uses: actions/upload-artifact@v4
         with:
           name: ${{ steps.version.outputs.asset_name }}
-          path: ${{ runner.temp }}/${{ steps.version.outputs.asset_name }}
+          path: |
+            ${{ runner.temp }}/${{ steps.version.outputs.asset_name }}
+            ${{ runner.temp }}/version.json
           if-no-files-found: error
           # The APK is already a compressed zip; storing it uncompressed
           # makes the upload step noticeably faster.
           compression-level: 0
 
-      - name: "[14] Create GitHub Release with APK (tag pushes only)"
+      - name: "[15] Create GitHub Release with APK (tag pushes only)"
         if: ${{ github.ref_type == 'tag' }}
         uses: softprops/action-gh-release@v2
         with:
-          files: ${{ runner.temp }}/${{ steps.version.outputs.asset_name }}
+          files: |
+            ${{ runner.temp }}/${{ steps.version.outputs.asset_name }}
+            ${{ runner.temp }}/version.json
           generate_release_notes: true
           fail_on_unmatched_files: true
 
