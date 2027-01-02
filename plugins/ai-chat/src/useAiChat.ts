@@ -467,6 +467,27 @@ export function useAiChat(ctx: PluginContext | null): UseAiChatResult {
     setSelection(selectionFromSession(touched));
   };
 
+  /**
+   * Reset the selection to the gateway defaults currently in storage.
+   * The settings page runs its own `useAiChat` instance and saves the
+   * defaults there, while this (keep-alive) chat instance only loaded
+   * `settings` once at mount — so the in-state copy goes stale within
+   * an app run and a new session would silently inherit the old
+   * defaults (in practice the previous session's model). Always
+   * re-read storage at the moment a fresh draft starts; the read is
+   * MMKV-backed and resolves in a microtask, before any further tap
+   * can interleave a competing picker choice.
+   */
+  const resetSelectionToStoredDefaults = async (): Promise<void> => {
+    if (!storage) {
+      setSelection(selectionFromSettings(settings, profiles));
+      return;
+    }
+    const fresh = await storage.loadSettings().catch(() => settings);
+    setSettings(fresh);
+    setSelection(selectionFromSettings(fresh, profiles));
+  };
+
   const newSession = (): void => {
     if (sendingRef.current) {
       return;
@@ -474,12 +495,13 @@ export function useAiChat(ctx: PluginContext | null): UseAiChatResult {
     void persistActiveMessages();
     // Already composing a draft (no active session): keep its picked
     // selection. Leaving a real session always resets to the global
-    // defaults from settings (design §5.2).
+    // defaults from settings (design §5.2) — freshly re-read, see
+    // resetSelectionToStoredDefaults above.
     const wasDraft = !activeSessionId;
     setActiveSessionId(null);
     setMessages([]);
     if (!wasDraft) {
-      setSelection(selectionFromSettings(settings, profiles));
+      void resetSelectionToStoredDefaults();
     }
   };
 
@@ -492,7 +514,7 @@ export function useAiChat(ctx: PluginContext | null): UseAiChatResult {
     if (sessionId === activeSessionId) {
       setActiveSessionId(null);
       setMessages([]);
-      setSelection(selectionFromSettings(settings, profiles));
+      void resetSelectionToStoredDefaults();
     }
   };
 
@@ -504,7 +526,7 @@ export function useAiChat(ctx: PluginContext | null): UseAiChatResult {
     setSessions([]);
     setActiveSessionId(null);
     setMessages([]);
-    setSelection(selectionFromSettings(settings, profiles));
+    void resetSelectionToStoredDefaults();
   };
 
   const runStream = async (

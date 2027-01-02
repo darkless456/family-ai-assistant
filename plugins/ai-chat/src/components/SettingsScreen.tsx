@@ -392,6 +392,11 @@ export function SettingsBody({ chat }: { chat: UseAiChatResult }) {
                     </Text>
                   ) : (
                     <FlatList
+                      // Nested in the page's vertical ScrollView: Android
+                      // needs nested scrolling on the inner list or the
+                      // outer scroller steals every swipe and this model
+                      // list cannot be scrolled by gesture.
+                      nestedScrollEnabled
                       data={filteredModels}
                       keyExtractor={(model) => model.id}
                       style={{ maxHeight: 240 }}

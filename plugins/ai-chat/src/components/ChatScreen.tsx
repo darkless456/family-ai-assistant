@@ -1,10 +1,9 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   FlatList,
   Keyboard,
   type KeyboardEvent,
   KeyboardAvoidingView,
-  Platform,
   StyleSheet,
   Text,
   View,
@@ -31,7 +30,7 @@ import {
   shortModelName,
 } from '../domain';
 import { usePluginCtx } from '../runtime';
-import type { RouteSlotProps } from '../types';
+import type { ChatStoredMessage, RouteSlotProps } from '../types';
 import { useAiChat } from '../useAiChat';
 import { Composer } from './Composer';
 import { MessageBubble } from './MessageBubble';
@@ -81,6 +80,48 @@ export function ChatScreen(props: RouteSlotProps) {
     () => [...chat.messages].reverse(),
     [chat.messages],
   );
+
+  // Auto-scroll to the newest message (the foot of the inverted list,
+  // offset 0): own sends always land there, and a streaming reply
+  // keeps following the tail only while the reader is still pinned
+  // near the bottom — scrolling up to read history is never yanked
+  // back by incoming deltas. `maintainVisibleContentPosition` is
+  // deliberately not used: on Android its native offset adjustment
+  // fought the prepend on send, leaving the just-sent pair below the
+  // fold, which is exactly the reported "no auto-scroll" symptom.
+  const listRef = useRef<FlatList<ChatStoredMessage>>(null);
+  const nearBottomRef = useRef(true);
+  const prevMessageCountRef = useRef(0);
+  const prevLastSignatureRef = useRef('');
+  const prevSessionIdRef = useRef<string | null>(null);
+  const activeSessionId = chat.activeSessionId;
+  const messages = chat.messages;
+  useEffect(() => {
+    const count = messages.length;
+    const last = messages[count - 1];
+    const signature = last
+      ? `${last.id}|${last.text.length}|${last.reasoning?.length ?? 0}|${last.status}`
+      : '';
+    const added = count > prevMessageCountRef.current;
+    const sessionChanged = prevSessionIdRef.current !== activeSessionId;
+    const grew =
+      !added &&
+      signature !== prevLastSignatureRef.current &&
+      prevLastSignatureRef.current !== '';
+    if (added || sessionChanged) {
+      // Own send/retry appends, or a freshly opened/new session:
+      // always start from the newest message.
+      nearBottomRef.current = true;
+      listRef.current?.scrollToOffset({ offset: 0, animated: false });
+    } else if (grew && nearBottomRef.current) {
+      // Streaming delta (or retry reset) on the last exchange while
+      // pinned to the bottom: keep the tail in view.
+      listRef.current?.scrollToOffset({ offset: 0, animated: false });
+    }
+    prevMessageCountRef.current = count;
+    prevLastSignatureRef.current = signature;
+    prevSessionIdRef.current = activeSessionId;
+  }, [messages, activeSessionId]);
 
   const styles = StyleSheet.create({
     bannerWrap: {
@@ -140,7 +181,8 @@ export function ChatScreen(props: RouteSlotProps) {
       color: theme.color.text.tertiary,
       flexShrink: 1,
     },
-    // Android uses adjustResize (window shrinks); iOS needs padding.
+    // KeyboardAvoidingView pads by the measured keyboard overlap on
+    // both platforms (see its usage below rationale).
     keyboardArea: { flex: 1 },
     // Native View wrapper for the empty state (see ListEmptyComponent).
     emptyWrapper: { flex: 1 },
@@ -252,17 +294,30 @@ export function ChatScreen(props: RouteSlotProps) {
           />
         </View>
       ) : null}
+      {/* 'padding' on BOTH platforms: Android relied on
+          windowSoftInputMode=adjustResize alone, but with edge-to-edge
+          enabled (gradle.properties) recent Android versions draw
+          behind the keyboard instead of resizing the window, so the
+          composer stayed covered. KeyboardAvoidingView measures the
+          overlap from its own laid-out frame, so on resize-capable
+          systems its padding resolves to 0 (no double lift) and on
+          edge-to-edge systems it pads by exactly the covered amount. */}
       <KeyboardAvoidingView
         style={styles.keyboardArea}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior="padding"
       >
         <FlatList
+          ref={listRef}
           data={invertedMessages}
           inverted
-          // Anchor the newest message (index 0 of the inverted data)
-          // across height changes from keyboard/panel so opening the
-          // `+` panel shifts the list smoothly instead of jumping.
-          maintainVisibleContentPosition={{ minIndexForVisible: 0 }}
+          // Inverted lists report offset 0 at the visual bottom
+          // (newest message) in either sign convention for upward
+          // scrolls, so |offsetY| measures distance from the bottom.
+          onScroll={(event) => {
+            nearBottomRef.current =
+              Math.abs(event.nativeEvent.contentOffset.y) < 96;
+          }}
+          scrollEventThrottle={16}
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="interactive"
           keyExtractor={(message) => message.id}

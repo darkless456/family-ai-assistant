@@ -426,6 +426,12 @@ export function ModelPickerSheet({
                       ) : (
                         <FlatList
                           ref={listRef}
+                          // This list sits inside the sheet's vertical
+                          // ScrollView; without nested scrolling Android
+                          // hands the gesture to the outer scroller and
+                          // the model list itself cannot be swiped (the
+                          // bounded maxHeight keeps it a separate region).
+                          nestedScrollEnabled
                           data={filteredModels}
                           keyExtractor={(model) => model.id}
                           style={{ maxHeight: 240 }}
