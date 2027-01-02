@@ -4,12 +4,25 @@ name: Android Release
 # to a GitHub Release. workflow_dispatch allows a dry run (artifact only, no
 # Release is created) to verify the build before cutting a real tag.
 #
-# Readability: steps are numbered [1]..[14] to match the sidebar, every shell
+# Readability: steps are numbered [1]..[15] to match the sidebar, every shell
 # step prints a start banner with its elapsed time, and the long Gradle build
 # streams timestamped output plus a 30s heartbeat so a quiet task never looks
 # stuck. The `always()` summary step writes a result table (status, version,
 # signing mode, APK size, SHA-256) to the run summary at the top of the run
 # page, and a failed Gradle build uploads its full log as an artifact.
+#
+# Caching: only content that the owning tool re-validates on use is cached —
+# the pnpm store (keyed on pnpm-lock.yaml), the Gradle User Home (handled by
+# setup-gradle, validated by Gradle dependency resolution) and the pinned
+# Android SDK packages (re-verified by sdkmanager in [6]). Build outputs are
+# deliberately NOT cached (app/build, .cxx/codegen, the Metro bundle): they
+# also depend on .env.local secrets, -PversionCode/-PversionName and the
+# signing keystore/env, which no cache key here covers — a stale hit would
+# ship a mismatched APK. GitHub cache entries are branch-scoped and entries
+# saved under a tag are invisible to later tags, so only a workflow_dispatch
+# from the default branch writes caches; tag runs restore read-only. Prime
+# the caches by dispatching from the default branch (entries also expire
+# after 7 days without access).
 run-name: Android Release · ${{ github.ref_name }}
 
 on:
@@ -32,11 +45,30 @@ jobs:
       - name: "[2] Install pnpm (version from package.json packageManager)"
         uses: pnpm/action-setup@v4
 
-      - name: "[3] Setup Node.js 22 (pnpm cache)"
+      - name: "[3] Setup Node.js 22"
         uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: pnpm
+
+      # pnpm store cache is managed manually (instead of setup-node's
+      # `cache: pnpm`) so that tag runs restore read-only and only a
+      # default-branch dispatch saves — see the caching note at the top.
+      # The key is exactly the lockfile hash setup-node would use; pnpm
+      # re-resolves against the frozen lockfile on install, so a restored
+      # store can only ever miss (extra downloads), never substitute a
+      # different dependency version.
+      - name: "[3a] Resolve pnpm store directory"
+        id: pnpm-store
+        run: echo "dir=$(pnpm store path)" >> "$GITHUB_OUTPUT"
+
+      - name: "[3b] Restore pnpm store cache"
+        id: pnpm-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ steps.pnpm-store.outputs.dir }}
+          key: ${{ runner.os }}-pnpm-store-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: |
+            ${{ runner.os }}-pnpm-store-
 
       - name: "[4] Setup JDK 17"
         uses: actions/setup-java@v4
@@ -44,8 +76,44 @@ jobs:
           distribution: temurin
           java-version: "17"
 
+      # setup-gradle caches the Gradle User Home (wrapper distributions,
+      # downloaded dependencies, transforms). This is the one cache that
+      # must NOT be hand-rolled with actions/cache — the action's own
+      # key/restore-key scheme (per-commit key, most-recent-entry fallback)
+      # plus its deduplicated wrapper/dependency entries are what make it
+      # effective. `cache-read-only` is pinned explicitly (it is also the
+      # v4 default): tag runs restore from the default-branch entry but
+      # never write a tag-scoped entry that later tags could not read and
+      # that would only evict the shared one. Note the project's Gradle
+      # build cache stays OFF (no org.gradle.caching in gradle.properties),
+      # so no task outputs are ever reused across releases.
       - name: "[5] Setup Gradle (cache)"
         uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: ${{ github.ref_name != github.event.repository.default_branch }}
+
+      # Android SDK cache: only the exact (version-pinned) packages that [6]
+      # installs, and only on the ubuntu runner image's SDK root. The key
+      # hashes this whole workflow file, so any edit to the packages list
+      # below (or the setup-android version) invalidates it. [6] still runs
+      # unconditionally afterwards and installs/verifies every pinned
+      # package, so even a restore-keys fallback to an older cache cannot
+      # leave a wrong SDK version in place — at worst sdkmanager
+      # re-downloads the missing package. The NDK dominates the entry size
+      # (~2 GB); if cache-quota pressure ever shows up, this is the cache
+      # to drop first. Saving is default-branch-only, like the other caches.
+      - name: "[6a] Restore Android SDK cache"
+        id: android-sdk-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            /usr/local/lib/android/sdk/platform-tools
+            /usr/local/lib/android/sdk/platforms/android-37.0
+            /usr/local/lib/android/sdk/build-tools/37.0.0
+            /usr/local/lib/android/sdk/ndk/27.1.12297006
+          key: ${{ runner.os }}-${{ runner.arch }}-android-sdk-${{ hashFiles('.github/workflows/android-release.yml') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-android-sdk-
 
       # Versions must match apps/mobile/android (Expo defaults: compileSdk 37,
       # build-tools 37.0.0, NDK 27.1.12297006).
@@ -58,12 +126,34 @@ jobs:
         with:
           packages: platform-tools platforms;android-37.0 build-tools;37.0.0 ndk;27.1.12297006
 
+      - name: "[6b] Save Android SDK cache (default branch only)"
+        if: ${{ github.ref_name == github.event.repository.default_branch && steps.android-sdk-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        # A cache-save failure (quota, runner-image path drift) must never
+        # fail an otherwise-good release build.
+        continue-on-error: true
+        with:
+          path: |
+            /usr/local/lib/android/sdk/platform-tools
+            /usr/local/lib/android/sdk/platforms/android-37.0
+            /usr/local/lib/android/sdk/build-tools/37.0.0
+            /usr/local/lib/android/sdk/ndk/27.1.12297006
+          key: ${{ runner.os }}-${{ runner.arch }}-android-sdk-${{ hashFiles('.github/workflows/android-release.yml') }}
+
       - name: "[7] Install JS dependencies"
         run: |
           echo "▶ [7] Install JS dependencies — started $(date -u +%H:%M:%SZ)"
           START_TS=$(date +%s)
           pnpm install --frozen-lockfile
           echo "✅ [7] Install JS dependencies — done in $(( $(date +%s) - START_TS ))s"
+
+      - name: "[7a] Save pnpm store cache (default branch only)"
+        if: ${{ github.ref_name == github.event.repository.default_branch && steps.pnpm-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          path: ${{ steps.pnpm-store.outputs.dir }}
+          key: ${{ runner.os }}-pnpm-store-${{ hashFiles('pnpm-lock.yaml') }}
 
       - name: "[8] Resolve version & asset name"
         id: version
