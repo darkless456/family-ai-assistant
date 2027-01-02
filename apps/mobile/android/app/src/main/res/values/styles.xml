@@ -4,6 +4,14 @@
     <item name="colorPrimary">@color/colorPrimary</item>
     <item name="android:statusBarColor">@android:color/transparent</item>
     <item name="android:navigationBarColor">@android:color/transparent</item>
+    <!-- Android 15 (targetSdk 35+) reserves a locale-preferred minimum
+         line height for EditText and defaults elegantTextHeight on.
+         The larger font metrics break the composer input's single-line
+         vertical centering (Android 15: placeholder/text no longer
+         centered in the 44dp pill). Restore the pre-15 sizing behavior
+         app-wide; layouts are tuned on those metrics. -->
+    <item name="android:useLocalePreferredLineHeightForMinimum">false</item>
+    <item name="android:elegantTextHeight">false</item>
   </style>
   <style name="Theme.App.SplashScreen" parent="AppTheme">
     <item name="android:windowBackground">@drawable/splashscreen_logo</item>

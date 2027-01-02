@@ -204,6 +204,15 @@ export function Composer({
     onAttach?.();
   };
 
+  // Single-line test must tolerate Android 15's larger measured line
+  // box (locale-preferred line height / elegant text height raise the
+  // one-line content height well past the old +2dp slack, which flipped
+  // the input to top gravity and lost vertical centering of the
+  // placeholder). Two lines at token metrics already exceed this bound
+  // (2*24+20 padding = 68dp); one line stays below it on both metrics.
+  const isSingleLine =
+    inputHeight < minHeight + theme.typography.body.lineHeight;
+
   const styles = useMemo(
     () =>
       StyleSheet.create({
@@ -226,10 +235,9 @@ export function Composer({
           borderWidth: 1,
           borderColor: theme.color.border.subtle,
           // Pill while single-line, softer rect once it wraps.
-          borderRadius:
-            inputHeight <= minHeight + 2
-              ? theme.radius.pill
-              : theme.radius.bubble,
+          borderRadius: isSingleLine
+            ? theme.radius.pill
+            : theme.radius.bubble,
           ...theme.elevation.floating,
         },
         input: {
@@ -255,14 +263,16 @@ export function Composer({
           // (44 = 24 + 2*10), centering it regardless of gravity
           // support; includeFontPadding:false (Android-only, ignored
           // on iOS) drops the extra font-metrics padding. Center
-          // gravity for one line, top-aligned once wrapped.
+          // gravity for one line, top-aligned once wrapped. Android
+          // 15's locale/elegant line-height changes are opted out in
+          // styles.xml, and isSingleLine above tolerates any residual
+          // measured-height drift.
           paddingVertical: Math.max(
             0,
             (minHeight - theme.typography.body.lineHeight) / 2,
           ),
           includeFontPadding: false,
-          textAlignVertical:
-            inputHeight <= minHeight + 2 ? 'center' : 'top',
+          textAlignVertical: isSingleLine ? 'center' : 'top',
         },
         // Circular arrow send, always mounted opposite the `+`
         // action; greyed (sendButtonDisabled) while not sendable.
@@ -342,7 +352,7 @@ export function Composer({
           backgroundColor: theme.color.accent.primary,
         },
       }),
-    [theme, inputHeight, minHeight],
+    [theme, inputHeight, minHeight, isSingleLine],
   );
 
   return (

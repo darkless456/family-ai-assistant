@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   Alert,
   FlatList,
+  KeyboardAvoidingView,
   ScrollView,
   StyleSheet,
   Text,
@@ -176,6 +177,9 @@ export function SettingsBody({ chat }: { chat: UseAiChatResult }) {
       flex: 1,
       backgroundColor: theme.color.canvas,
     },
+    // 'padding' KeyboardAvoidingView host (below): measured-overlap
+    // padding on both platforms, same rationale as the chat composer.
+    keyboardArea: { flex: 1 },
     content: {
       padding: theme.spacing.lg,
       gap: theme.spacing.lg,
@@ -270,6 +274,11 @@ export function SettingsBody({ chat }: { chat: UseAiChatResult }) {
 
   return (
     <View style={styles.container}>
+      {/* Edge-to-edge Android 15+ no longer resizes the window for the
+          keyboard, so without this the lower fields (system prompt)
+          stay covered when focused; on resize-capable systems the
+          measured overlap resolves to 0 padding (see ChatScreen). */}
+      <KeyboardAvoidingView style={styles.keyboardArea} behavior="padding">
       <ScrollView
         contentContainerStyle={styles.content}
         keyboardShouldPersistTaps="handled"
@@ -473,6 +482,7 @@ export function SettingsBody({ chat }: { chat: UseAiChatResult }) {
           <Button title="清空全部会话" variant="danger" onPress={confirmClear} />
         </Section>
       </ScrollView>
+      </KeyboardAvoidingView>
     </View>
   );
 }
