@@ -7,7 +7,7 @@ name: Android Release
 # in prime-only form to keep the build caches warm (see "Caching" below) —
 # they never assemble or upload an APK.
 #
-# Readability: steps are numbered [1]..[15] to match the sidebar, every shell
+# Readability: steps are numbered [1]..[16] to match the sidebar, every shell
 # step prints a start banner with its elapsed time, and the long Gradle build
 # streams timestamped output plus a 30s heartbeat so a quiet task never looks
 # stuck. The `always()` summary step writes a result table (status, version,
@@ -420,6 +420,55 @@ jobs:
             ${{ runner.temp }}/version.json
           generate_release_notes: true
           fail_on_unmatched_files: true
+
+      # The README badge must mean "latest tag release build", but GitHub's
+      # native badge only tracks the default branch and shields.io cannot
+      # filter runs by tag (future tag names are unknowable). So mirror the
+      # outcome into a static shields.io/endpoint JSON on master
+      # (.github/badges/android-release.json, rendered in README.md).
+      # Tag builds only — a dispatch dry run must not move the badge.
+      # Pushes made with GITHUB_TOKEN do not trigger workflows, and the
+      # [skip ci] marker is a second guard so this commit neither re-runs
+      # Checks nor the cache prime. continue-on-error: a badge hiccup must
+      # never fail a release that built and uploaded fine.
+      - name: "[16] Update release status badge (tag builds only)"
+        if: ${{ always() && github.ref_type == 'tag' }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          case "$JOB_STATUS" in
+            success) MSG=passing; COLOR=brightgreen ;;
+            cancelled) MSG=cancelled; COLOR=yellow ;;
+            *) MSG=failing; COLOR=red ;;
+          esac
+          echo "▶ [16] Update release status badge — job status=$JOB_STATUS message=$MSG color=$COLOR"
+          rm -rf "$RUNNER_TEMP/badge-repo"
+          git clone --quiet "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "$RUNNER_TEMP/badge-repo"
+          cd "$RUNNER_TEMP/badge-repo"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          mkdir -p .github/badges
+          printf '{\n  "schemaVersion": 1,\n  "label": "Android Release",\n  "message": "%s",\n  "color": "%s"\n}\n' "$MSG" "$COLOR" > .github/badges/android-release.json
+          cat .github/badges/android-release.json
+          git add .github/badges/android-release.json
+          if git diff --cached --quiet; then
+            echo "✅ [16] Update release status badge — unchanged, nothing to push"
+            exit 0
+          fi
+          git commit --quiet -m "ci: update Android Release badge to $MSG [skip ci]"
+          # master may have moved during the ~10 min build: rebase and retry.
+          for attempt in 1 2 3; do
+            if git push --quiet origin master; then
+              echo "✅ [16] Update release status badge — pushed"
+              exit 0
+            fi
+            echo "    push rejected (attempt $attempt), rebasing onto latest master"
+            git fetch --quiet origin master
+            git rebase origin/master || { git rebase --abort; exit 1; }
+          done
+          echo "::warning::[16] badge push failed after 3 attempts (non-fatal, badge stays stale until next release)"
 
       # Only runs when an earlier step failed; makes the Gradle failure
       # diagnosable without scrolling the (huge) live log.
