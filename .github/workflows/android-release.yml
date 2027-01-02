@@ -2,7 +2,10 @@ name: Android Release
 
 # Push a tag like v1.2.3 to build an arm64-v8a-only release APK and attach it
 # to a GitHub Release. workflow_dispatch allows a dry run (artifact only, no
-# Release is created) to verify the build before cutting a real tag.
+# Release is created) to verify the build before cutting a real tag. Pushes
+# to master touching build inputs, plus a weekly schedule, run the same job
+# in prime-only form to keep the build caches warm (see "Caching" below) —
+# they never assemble or upload an APK.
 #
 # Readability: steps are numbered [1]..[15] to match the sidebar, every shell
 # step prints a start banner with its elapsed time, and the long Gradle build
@@ -19,16 +22,36 @@ name: Android Release
 # also depend on .env.local secrets, -PversionCode/-PversionName and the
 # signing keystore/env, which no cache key here covers — a stale hit would
 # ship a mismatched APK. GitHub cache entries are branch-scoped and entries
-# saved under a tag are invisible to later tags, so only a workflow_dispatch
-# from the default branch writes caches; tag runs restore read-only. Prime
-# the caches by dispatching from the default branch (entries also expire
-# after 7 days without access).
+# saved under a tag are invisible to later tags, so a release run (always a
+# tag) can never populate the shared cache itself — it only restores,
+# read-only. The caches are therefore kept warm by automated prime runs on
+# the default branch: master pushes touching build inputs and a weekly
+# schedule run steps [1]-[7b] (install everything, then compile the release
+# classpath to populate the Gradle caches) and stop there. Their entries
+# live in default-branch scope, which tag runs may restore, and the weekly
+# run keeps them ahead of GitHub's 7-days-unused expiry. This needs no
+# manual dispatch from master.
 run-name: Android Release · ${{ github.ref_name }}
 
 on:
   push:
     tags: ["v*"]
+    # Cache-priming runs only (step [7b]); the full APK build below is
+    # gated to tags/workflow_dispatch. Path filters are not evaluated for
+    # tag pushes, so "v*" tags always trigger regardless of files changed.
+    branches: ["master"]
+    paths:
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
+      - "apps/*/package.json"
+      - "apps/mobile/android/**"
+      - ".github/workflows/android-release.yml"
   workflow_dispatch:
+  schedule:
+    # Weekly cache priming (default-branch scope); keeps entries inside
+    # GitHub's 7-days-unused cache expiry between releases.
+    - cron: "23 3 * * 1"
 
 permissions:
   contents: write # required to create the GitHub Release and upload the APK
@@ -51,8 +74,8 @@ jobs:
           node-version: 22
 
       # pnpm store cache is managed manually (instead of setup-node's
-      # `cache: pnpm`) so that tag runs restore read-only and only a
-      # default-branch dispatch saves — see the caching note at the top.
+      # `cache: pnpm`) so that tag runs restore read-only and only
+      # default-branch (prime) runs save — see the caching note at the top.
       # The key is exactly the lockfile hash setup-node would use; pnpm
       # re-resolves against the frozen lockfile on install, so a restored
       # store can only ever miss (extra downloads), never substitute a
@@ -155,7 +178,27 @@ jobs:
           path: ${{ steps.pnpm-store.outputs.dir }}
           key: ${{ runner.os }}-pnpm-store-${{ hashFiles('pnpm-lock.yaml') }}
 
+      # Prime runs (default-branch pushes touching build inputs, and the
+      # weekly schedule) stop after this step: compiling the release
+      # Kotlin/Java sources forces Gradle to download and transform every
+      # compile-classpath artifact into the Gradle User Home that
+      # setup-gradle then saves in default-branch scope — without paying
+      # for the CMake native builds, JS bundling or R8 that [11]+ would
+      # run. continue-on-error: a prime failure must not redden an
+      # unrelated master push; whatever was downloaded is still cached,
+      # and the caches are only ever re-validated, never trusted blindly.
+      - name: "[7b] Prime Gradle cache (compile release classpath)"
+        if: ${{ github.event_name == 'schedule' || (github.event_name == 'push' && github.ref_type == 'branch') }}
+        continue-on-error: true
+        working-directory: apps/mobile/android
+        run: |
+          echo "▶ [7b] Prime Gradle cache — started $(date -u +%H:%M:%SZ)"
+          START_TS=$(date +%s)
+          ./gradlew :app:compileReleaseKotlin --console=plain
+          echo "✅ [7b] Prime Gradle cache — done in $(( $(date +%s) - START_TS ))s"
+
       - name: "[8] Resolve version & asset name"
+        if: ${{ github.ref_type == 'tag' || github.event_name == 'workflow_dispatch' }}
         id: version
         run: |
           echo "▶ [8] Resolve version & asset name — ref_type=$GITHUB_REF_TYPE ref_name=$GITHUB_REF_NAME"
@@ -178,6 +221,7 @@ jobs:
       # (auto-loaded by Expo) from repo secrets. Unset secrets leave empty
       # values: the app then starts without a seeded AI gateway (BYOK).
       - name: "[9] Write .env.local from secrets"
+        if: ${{ github.ref_type == 'tag' || github.event_name == 'workflow_dispatch' }}
         env:
           EXPO_PUBLIC_AI_API_BASE_URL: ${{ secrets.EXPO_PUBLIC_AI_API_BASE_URL }}
           EXPO_PUBLIC_AI_API_KEY: ${{ secrets.EXPO_PUBLIC_AI_API_KEY }}
@@ -203,6 +247,7 @@ jobs:
       # NB: the secrets context is not allowed in `if:` conditions, so pass
       # the secret via env and test it in shell instead.
       - name: "[10] Decode release keystore"
+        if: ${{ github.ref_type == 'tag' || github.event_name == 'workflow_dispatch' }}
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
         run: |
@@ -221,6 +266,7 @@ jobs:
       # --console=plain keeps Gradle from drawing progress bars that render
       # as a frozen log in the web UI; every line is timestamped instead.
       - name: "[11] Build arm64-v8a release APK (Gradle assembleRelease)"
+        if: ${{ github.ref_type == 'tag' || github.event_name == 'workflow_dispatch' }}
         working-directory: apps/mobile/android
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -277,6 +323,7 @@ jobs:
           echo "✅ [11] Build arm64-v8a release APK — SUCCESS in ${ELAPSED}s"
 
       - name: "[12] Verify & stage APK (ABI check, size, SHA-256)"
+        if: ${{ github.ref_type == 'tag' || github.event_name == 'workflow_dispatch' }}
         id: verify
         run: |
           echo "▶ [12] Verify & stage APK — started $(date -u +%H:%M:%SZ)"
@@ -309,6 +356,7 @@ jobs:
           echo "✅ [12] Verify & stage APK — done in $(( $(date +%s) - START_TS ))s"
 
       - name: "[13] Generate version.json"
+        if: ${{ github.ref_type == 'tag' || github.event_name == 'workflow_dispatch' }}
         env:
           VERSION_CODE: ${{ steps.version.outputs.version_code }}
           VERSION_NAME: ${{ steps.version.outputs.version_name }}
@@ -351,6 +399,7 @@ jobs:
           echo "✅ [13] Generate version.json — done in $(( $(date +%s) - START_TS ))s"
 
       - name: "[14] Upload workflow artifact"
+        if: ${{ github.ref_type == 'tag' || github.event_name == 'workflow_dispatch' }}
         uses: actions/upload-artifact@v4
         with:
           name: ${{ steps.version.outputs.asset_name }}
@@ -383,7 +432,7 @@ jobs:
           if-no-files-found: warn
 
       - name: Write job summary
-        if: always()
+        if: ${{ always() && (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch') }}
         env:
           JOB_STATUS: ${{ job.status }}
           REF_TYPE: ${{ github.ref_type }}
