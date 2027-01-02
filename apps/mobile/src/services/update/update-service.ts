@@ -9,8 +9,25 @@ import {
 /** Silent (startup) checks run at most once per this interval. */
 export const UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
 
+/**
+ * How long closing the weak hint (or tapping 稍后 in the update sheet)
+ * snoozes the *banner* for that version. The passive badge (我的 tab /
+ * 关于 row) is not snoozed: it stays until the user upgrades, so a
+ * dismissed hint is quiet but never invisible.
+ */
+export const UPDATE_SNOOZE_MS = 7 * 24 * 60 * 60 * 1000;
+
 const LAST_CHECK_KEY = 'appUpdate.lastCheckAt';
 const DISMISSED_KEY = 'appUpdate.dismissedVersionCode';
+const PENDING_MANIFEST_KEY = 'appUpdate.pendingManifest';
+
+/** A cached, still-applicable update found without hitting the network. */
+export interface PendingUpdate {
+  manifest: UpdateManifest;
+  forced: boolean;
+  /** User closed the hint for this version within `UPDATE_SNOOZE_MS`. */
+  snoozed: boolean;
+}
 
 export type UpdateCheckOutcome =
   | { status: 'latest'; current: CurrentVersion }
@@ -29,16 +46,25 @@ export interface UpdateServiceDeps {
 
 export interface UpdateService {
   check(options?: { manual?: boolean }): Promise<UpdateCheckOutcome>;
-  /** Remember that the user tapped "稍后" for this versionCode. */
+  /**
+   * The last fetched update that still applies to this build, or null.
+   * Lets the shell show its badge/hint on cold start even when the
+   * silent check below is throttled (or the network is unavailable).
+   */
+  getPendingUpdate(): Promise<PendingUpdate | null>;
+  /** Snooze the hint banner for this versionCode for `UPDATE_SNOOZE_MS`. */
   dismiss(versionCode: number): Promise<void>;
 }
 
 /**
  * Orchestrates version checks: silent startup checks are throttled to
- * once a day and respect the per-version dismissal, manual checks
+ * once a day and respect the per-version snooze, manual checks
  * (关于页) always run. Forced updates (current build below the
- * manifest's `minVersionCode`) ignore dismissal. Failures are reported
- * as `{ status: 'error' }`, never thrown.
+ * manifest's `minVersionCode`) ignore the snooze. Every fetched
+ * applicable manifest is cached so `getPendingUpdate` can resurrect
+ * the badge/hint on later cold starts without a network round-trip;
+ * a `latest` verdict clears the cache. Failures are reported as
+ * `{ status: 'error' }`, never thrown.
  */
 export function createUpdateService(deps: UpdateServiceDeps): UpdateService {
   const now = deps.now ?? Date.now;
@@ -62,6 +88,73 @@ export function createUpdateService(deps: UpdateServiceDeps): UpdateService {
       await deps.storage.setAsync(key, String(value));
     } catch {
       // Best effort: a storage failure must not break update checks.
+    }
+  }
+
+  async function writeString(key: string, value: string): Promise<void> {
+    try {
+      await deps.storage.setAsync(key, value);
+    } catch {
+      // Best effort, same as writeNumber.
+    }
+  }
+
+  /** `<versionCode>:<dismissedAtMs>`; legacy plain-number values read as epoch 0 (snooze long expired). */
+  async function readDismissal(): Promise<{ versionCode: number; at: number } | null> {
+    try {
+      const raw = await deps.storage.getAsync(DISMISSED_KEY);
+      if (raw === null) {
+        return null;
+      }
+      const [codePart, atPart] = raw.split(':');
+      const versionCode = Number(codePart);
+      if (!Number.isFinite(versionCode)) {
+        return null;
+      }
+      const at = atPart !== undefined ? Number(atPart) : 0;
+      return { versionCode, at: Number.isFinite(at) ? at : 0 };
+    } catch {
+      return null;
+    }
+  }
+
+  async function isSnoozed(manifest: UpdateManifest, at: number): Promise<boolean> {
+    const dismissal = await readDismissal();
+    return (
+      dismissal !== null &&
+      dismissal.versionCode === manifest.versionCode &&
+      at >= dismissal.at &&
+      at - dismissal.at < UPDATE_SNOOZE_MS
+    );
+  }
+
+  async function cacheManifest(manifest: UpdateManifest): Promise<void> {
+    await writeString(PENDING_MANIFEST_KEY, JSON.stringify(manifest));
+  }
+
+  async function clearCachedManifest(): Promise<void> {
+    try {
+      await deps.storage.deleteAsync(PENDING_MANIFEST_KEY);
+    } catch {
+      // Best effort: a stale cache entry is re-validated on read anyway.
+    }
+  }
+
+  /** Cached manifest still newer than this build, regardless of snooze. */
+  async function readPendingManifest(): Promise<UpdateManifest | null> {
+    try {
+      const raw = await deps.storage.getAsync(PENDING_MANIFEST_KEY);
+      if (raw === null) {
+        return null;
+      }
+      const parsed = parseUpdateManifest(JSON.parse(raw) as unknown);
+      if (!parsed || decideUpdate(deps.getCurrentVersion(), parsed).kind === 'latest') {
+        await clearCachedManifest();
+        return null;
+      }
+      return parsed;
+    } catch {
+      return null;
     }
   }
 
@@ -99,15 +192,16 @@ export function createUpdateService(deps: UpdateServiceDeps): UpdateService {
 
     const decision = decideUpdate(current, manifest);
     if (decision.kind === 'latest') {
+      await clearCachedManifest();
       return { status: 'latest', current };
     }
-    // Dismissal only quiets silent checks; an explicit manual check in
-    // 关于 always surfaces the update.
-    if (decision.kind === 'available' && !manual) {
-      const dismissed = await readNumber(DISMISSED_KEY);
-      if (dismissed === manifest.versionCode) {
-        return { status: 'dismissed', current, manifest };
-      }
+    // Cache before the snooze verdict so the passive badge survives
+    // even when this check reports `dismissed`.
+    await cacheManifest(manifest);
+    // The snooze only quiets silent checks; an explicit manual check
+    // in 关于 always surfaces the update.
+    if (decision.kind === 'available' && !manual && (await isSnoozed(manifest, at))) {
+      return { status: 'dismissed', current, manifest };
     }
     return { status: decision.kind, current, manifest };
   }
@@ -122,8 +216,24 @@ export function createUpdateService(deps: UpdateServiceDeps): UpdateService {
       });
       return inFlight;
     },
+    async getPendingUpdate() {
+      const manifest = await readPendingManifest();
+      if (!manifest) {
+        return null;
+      }
+      const decision = decideUpdate(deps.getCurrentVersion(), manifest);
+      if (decision.kind === 'latest') {
+        return null;
+      }
+      return {
+        manifest,
+        forced: decision.kind === 'forced',
+        snoozed:
+          decision.kind !== 'forced' && (await isSnoozed(manifest, now())),
+      };
+    },
     async dismiss(versionCode) {
-      await writeNumber(DISMISSED_KEY, versionCode);
+      await writeString(DISMISSED_KEY, `${versionCode}:${now()}`);
     },
   };
 }

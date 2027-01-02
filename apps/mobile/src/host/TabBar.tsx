@@ -21,6 +21,8 @@ export type HostTabId = 'family' | 'chat' | 'me';
 export interface TabBarProps {
   activeTab: HostTabId;
   onChange: (tab: HostTabId) => void;
+  /** Red dot on the 我的 tab while an optional update is pending. */
+  showMeBadge?: boolean;
 }
 
 const CENTER_SIZE = 48;
@@ -42,6 +44,8 @@ interface SideTabProps {
   icon: AppIconName;
   selected: boolean;
   onPress: () => void;
+  /** Small dot at the icon's top-right (e.g. update available on 我的). */
+  showBadge?: boolean;
 }
 
 /**
@@ -50,7 +54,7 @@ interface SideTabProps {
  * pop carries the selection change). Owns its hooks, unlike the
  * former inline render helper.
  */
-function SideTab({ label, icon, selected, onPress }: SideTabProps) {
+function SideTab({ label, icon, selected, onPress, showBadge = false }: SideTabProps) {
   const theme = useTheme();
   const { scale, pressed, reduceMotion, onPressIn, onPressOut } =
     usePressScale(false);
@@ -101,6 +105,20 @@ function SideTab({ label, icon, selected, onPress }: SideTabProps) {
           color: theme.color.accent.ink,
           fontWeight: '600',
         },
+        iconWrap: {
+          position: 'relative',
+        },
+        badge: {
+          position: 'absolute',
+          top: -2,
+          right: -5,
+          width: 9,
+          height: 9,
+          borderRadius: theme.radius.pill,
+          backgroundColor: theme.color.danger.primary,
+          borderWidth: 1.5,
+          borderColor: theme.color.surface.primary,
+        },
       }),
     [theme],
   );
@@ -109,7 +127,7 @@ function SideTab({ label, icon, selected, onPress }: SideTabProps) {
     <View style={styles.sideSlot}>
       <AnimatedPressable
         accessibilityRole="button"
-        accessibilityLabel={label}
+        accessibilityLabel={showBadge ? `${label}，有新版本` : label}
         accessibilityState={{ selected }}
         onPress={onPress}
         onPressIn={onPressIn}
@@ -124,11 +142,14 @@ function SideTab({ label, icon, selected, onPress }: SideTabProps) {
           animatedStyle,
         ]}
       >
-        <AppIcon
-          name={icon}
-          size={22}
-          color={selected ? theme.color.accent.ink : theme.color.text.secondary}
-        />
+        <View style={styles.iconWrap}>
+          <AppIcon
+            name={icon}
+            size={22}
+            color={selected ? theme.color.accent.ink : theme.color.text.secondary}
+          />
+          {showBadge ? <View style={styles.badge} /> : null}
+        </View>
         <Text style={selected ? styles.sideLabelSelected : styles.sideLabel}>
           {label}
         </Text>
@@ -147,7 +168,7 @@ function SideTab({ label, icon, selected, onPress }: SideTabProps) {
  * the bottom safe-area inset; its transparent margins let the page
  * ground show through around and below the pill.
  */
-export function TabBar({ activeTab, onChange }: TabBarProps) {
+export function TabBar({ activeTab, onChange, showMeBadge = false }: TabBarProps) {
   const theme = useTheme();
   const insets = useSafeInsets();
   const {
@@ -281,6 +302,7 @@ export function TabBar({ activeTab, onChange }: TabBarProps) {
           icon="circle-user-round"
           selected={activeTab === 'me'}
           onPress={() => onChange('me')}
+          showBadge={showMeBadge}
         />
       </View>
     </View>

@@ -33,6 +33,12 @@ export interface ProfileScreenProps {
   /** Manual update check; the host shell opens the update sheet. */
   onCheckForUpdate?: () => Promise<UpdateCheckStatus>;
   /**
+   * Pending optional/forced update's versionName (weak-hint badge):
+   * the 当前版本 row advertises it and opens the update sheet.
+   */
+  pendingUpdateVersionName?: string | null;
+  onOpenPendingUpdate?: () => void;
+  /**
    * Whether the host shell currently shows this tab; the entrance
    * plays on first activation only. Defaults true.
    */
@@ -54,6 +60,8 @@ export function ProfileScreen({
   onOpenGallery,
   updateVersionLabel,
   onCheckForUpdate,
+  pendingUpdateVersionName = null,
+  onOpenPendingUpdate,
   isActive = true,
 }: ProfileScreenProps) {
   const theme = useTheme();
@@ -89,6 +97,12 @@ export function ProfileScreen({
         },
         rows: {
           gap: theme.spacing.xs,
+        },
+        updateBadge: {
+          width: 9,
+          height: 9,
+          borderRadius: theme.radius.pill,
+          backgroundColor: theme.color.danger.primary,
         },
       }),
     [theme, bottomContentInset],
@@ -140,9 +154,11 @@ export function ProfileScreen({
       ? '已是最新版本'
       : updateResult === 'error'
         ? '检查失败，请检查网络后重试'
-        : updateResult === 'available' || updateResult === 'forced'
-          ? '发现新版本'
-          : (updateVersionLabel ?? '');
+        : pendingUpdateVersionName
+          ? `发现新版本 v${pendingUpdateVersionName}`
+          : updateResult === 'available' || updateResult === 'forced'
+            ? '发现新版本'
+            : (updateVersionLabel ?? '');
 
   const pluginWell = (manifestIcon: string | undefined) => {
     const iconName: AppIconName =
@@ -260,7 +276,21 @@ export function ProfileScreen({
                 title="当前版本"
                 subtitle={updateSubtitle}
                 leading={neutralWell('sparkles')}
-                accessibilityLabel={`当前版本 ${updateSubtitle}`}
+                accessibilityLabel={
+                  pendingUpdateVersionName && onOpenPendingUpdate
+                    ? `当前版本 ${updateSubtitle}，点击查看更新`
+                    : `当前版本 ${updateSubtitle}`
+                }
+                onPress={
+                  pendingUpdateVersionName && onOpenPendingUpdate
+                    ? onOpenPendingUpdate
+                    : undefined
+                }
+                trailing={
+                  pendingUpdateVersionName ? (
+                    <View style={styles.updateBadge} />
+                  ) : undefined
+                }
               />
               <ListRow
                 title="检查更新"

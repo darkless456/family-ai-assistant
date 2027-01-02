@@ -57,6 +57,7 @@ import {
   type HostTabId,
 } from './src/host/TabBar';
 import { getHost, type HostBootstrap } from './src/host/bootstrap';
+import { UpdateHintBar } from './src/host/UpdateHintBar';
 import { UpdateSheet } from './src/host/UpdateSheet';
 import { useAppUpdate } from './src/host/useAppUpdate';
 import {
@@ -860,6 +861,12 @@ function HostShell() {
                   onOpenGallery={() => openSecondary({ kind: 'gallery' })}
                   updateVersionLabel={appUpdate.currentVersionLabel}
                   onCheckForUpdate={appUpdate.checkNow}
+                  pendingUpdateVersionName={
+                    appUpdate.pendingUpdate?.manifest.versionName ?? null
+                  }
+                  onOpenPendingUpdate={
+                    appUpdate.pendingUpdate ? appUpdate.openUpdate : undefined
+                  }
                   isActive={activeTab === 'me'}
                 />
               ) : (
@@ -879,8 +886,40 @@ function HostShell() {
           tabBarVisible ? 'auto' : 'no-hide-descendants'
         }
       >
-        <TabBar activeTab={activeTab} onChange={changeTab} />
+        <TabBar
+          activeTab={activeTab}
+          onChange={changeTab}
+          showMeBadge={appUpdate.pendingUpdate !== null}
+        />
       </Animated.View>
+
+      {/* Weak optional-update hint: non-modal pill above the tab bar
+          (clearing the center button's protrusion), visible on the
+          landing chat tab too — where the bar itself is hidden, this
+          is the only prompt. Hidden while the keyboard is up, while a
+          secondary page covers the tabs, on the 我的 tab (the 关于
+          row there is the same hint), and whenever the sheet is up. */}
+      {appUpdate.bannerVisible &&
+      appUpdate.pendingUpdate &&
+      !appUpdate.pendingUpdate.forced &&
+      appUpdate.decision === null &&
+      !secondary &&
+      !keyboardVisible &&
+      activeTab !== 'me' ? (
+        <UpdateHintBar
+          versionName={appUpdate.pendingUpdate.manifest.versionName}
+          sizeBytes={appUpdate.pendingUpdate.manifest.sizeBytes}
+          bottom={
+            insets.bottom +
+            theme.spacing.xs +
+            TAB_BAR_PILL_HEIGHT +
+            TAB_BAR_CENTER_PROTRUSION +
+            theme.spacing.sm
+          }
+          onOpen={appUpdate.openUpdate}
+          onDismiss={() => void appUpdate.dismissBanner()}
+        />
+      ) : null}
 
       {/* Pushed page layer, above both the tab pages and the bar. */}
       {secondaryContent ? (
